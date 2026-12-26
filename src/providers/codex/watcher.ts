@@ -14,6 +14,12 @@ interface TrackedFile {
   parser: CodexSessionParser;
 }
 
+interface IgnoredFileState {
+  dev: number;
+  ino: number;
+  size: number;
+}
+
 const READ_CHUNK_BYTES = 64 * 1024;
 const DISCOVERY_INTERVAL_MS = 3000;
 
@@ -21,7 +27,7 @@ export class CodexWatcher implements SessionWatcher {
   private readonly options: WatchOptions;
   private readonly sessionsDir: string;
   private readonly tracked = new Map<string, TrackedFile>();
-  private readonly ignored = new Set<string>();
+  private readonly ignored = new Map<string, IgnoredFileState>();
   private onTurn: ((record: TurnRecord) => void) | null = null;
   private timer: NodeJS.Timeout | null = null;
   private polling = false;
@@ -102,19 +108,32 @@ export class CodexWatcher implements SessionWatcher {
         : listSessionFiles(this.sessionsDir);
 
       for (const filePath of candidateFiles) {
-        if (this.ignored.has(filePath) || this.tracked.has(filePath)) continue;
-
-        const decision = this.shouldTrackFile(filePath);
-        if (decision === "retry") continue;
-        if (decision === "ignore") {
-          this.ignored.add(filePath);
-          continue;
-        }
+        if (this.tracked.has(filePath)) continue;
 
         let stat: fs.Stats;
         try {
           stat = fs.statSync(filePath);
         } catch {
+          continue;
+        }
+
+        const prevIgnored = this.ignored.get(filePath);
+        if (prevIgnored) {
+          const changed =
+            stat.dev !== prevIgnored.dev ||
+            stat.ino !== prevIgnored.ino ||
+            stat.size < prevIgnored.size;
+          if (!changed) {
+            prevIgnored.size = stat.size;
+            continue;
+          }
+          this.ignored.delete(filePath);
+        }
+
+        const decision = this.shouldTrackFile(filePath);
+        if (decision === "retry") continue;
+        if (decision === "ignore") {
+          this.ignored.set(filePath, { dev: stat.dev, ino: stat.ino, size: stat.size });
           continue;
         }
 
@@ -139,7 +158,7 @@ export class CodexWatcher implements SessionWatcher {
     }
   }
 
-  /** Returns false if the file should no longer be tracked after replacement. */
+  /** Returns false if the file should no longer be tracked after replacement or truncation. */
   private readDelta(state: TrackedFile, emit: boolean): boolean {
     let stat: fs.Stats;
     try {
@@ -152,10 +171,10 @@ export class CodexWatcher implements SessionWatcher {
     const truncated = stat.size < state.offset;
 
     if (replaced || truncated) {
-      if (replaced && !this.options.file) {
+      if (!this.options.file) {
         const decision = this.shouldTrackFile(state.filePath);
         if (decision === "ignore") {
-          this.ignored.add(state.filePath);
+          this.ignored.set(state.filePath, { dev: stat.dev, ino: stat.ino, size: stat.size });
           return false;
         }
         if (decision === "retry") {
@@ -185,15 +204,15 @@ export class CodexWatcher implements SessionWatcher {
       const chunkBuf = Buffer.allocUnsafe(READ_CHUNK_BYTES);
 
       while (state.offset < stat.size) {
-        const toRead = Math.min(READ_CHUNK_BYTES, stat.size - state.offset);
+        const chunkBaseOffset = state.offset;
+        const toRead = Math.min(READ_CHUNK_BYTES, stat.size - chunkBaseOffset);
         let bytesRead: number;
         try {
-          bytesRead = fs.readSync(fd, chunkBuf, 0, toRead, state.offset);
+          bytesRead = fs.readSync(fd, chunkBuf, 0, toRead, chunkBaseOffset);
         } catch {
           break;
         }
         if (bytesRead <= 0) break;
-        state.offset += bytesRead;
 
         const slice = Buffer.from(chunkBuf.subarray(0, bytesRead));
         let lineStart = 0;
@@ -214,6 +233,9 @@ export class CodexWatcher implements SessionWatcher {
             lineBuf = segment;
           }
 
+          // Commit offset per line before invoking callbacks so a callback failure never drops subsequent lines
+          state.offset = chunkBaseOffset + lineStart;
+
           const line = lineBuf.toString("utf8");
           const records = state.parser.feedLine(line);
           if (emit && this.onTurn) {
@@ -225,6 +247,7 @@ export class CodexWatcher implements SessionWatcher {
 
         if (lineStart < slice.length) {
           state.remainderChunks.push(slice.subarray(lineStart));
+          state.offset = chunkBaseOffset + bytesRead;
         }
       }
     } finally {

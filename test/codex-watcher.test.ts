@@ -359,4 +359,93 @@ describe("CodexWatcher", () => {
     assert.equal(emitted[0].session_id, "s-big");
     assert.equal(emitted[0].prompt_preview, `${"あ".repeat(30)}...`);
   });
+
+  it("recovers subsequent turns on the next poll after an onTurn callback throws", async () => {
+    const file = path.join(sessionsDir, "2026", "12", "26", "rollout-2026-12-26T10-20-00-rec.jsonl");
+    fs.writeFileSync(file, makeSessionLines("s-rec", "/proj/a", "tF", "ターンF"));
+
+    const emitted: string[] = [];
+    const watcher = new CodexWatcher({
+      cwd: "/proj/a",
+      all: false,
+      history: true,
+      intervalMs: 60_000,
+      sessionsDir,
+    });
+    await watcher.start((rec) => {
+      if (rec.turn_id === "tG") {
+        throw new Error("boom on G");
+      }
+      emitted.push(rec.turn_id);
+    });
+    assert.deepEqual(emitted, ["tF"]);
+
+    // Append turns G and H together; G throws, next poll must still emit H
+    fs.appendFileSync(file, makeTurnLines("tG", "ターンG") + makeTurnLines("tH", "ターンH"));
+    await assert.rejects(() => watcher.pollOnce(), /boom on G/);
+    await watcher.pollOnce();
+    watcher.stop();
+
+    assert.deepEqual(emitted, ["tF", "tH"]);
+  });
+
+  it("stops tracking when a file is truncated and overwritten with another project's session", async () => {
+    const file = path.join(sessionsDir, "2026", "12", "26", "rollout-2026-12-26T10-30-00-cross.jsonl");
+    fs.writeFileSync(
+      file,
+      makeSessionLines("s-a", "/proj/a", "t1", "プロジェクトAのとても長いプロンプトでサイズを稼ぐ") +
+        makeTurnLines("t2", "2ターン目"),
+    );
+
+    const emitted: TurnRecord[] = [];
+    const watcher = new CodexWatcher({
+      cwd: "/proj/a",
+      all: false,
+      history: false,
+      intervalMs: 60_000,
+      sessionsDir,
+    });
+    await watcher.start((rec) => emitted.push(rec));
+
+    // In-place truncate (same inode) with a shorter session from /proj/b
+    fs.writeFileSync(file, makeSessionLines("s-b", "/proj/b", "t1", "別"));
+    await watcher.pollOnce();
+    watcher.stop();
+
+    assert.equal(emitted.length, 0);
+  });
+
+  it("re-evaluates previously ignored path when replaced with a matching project session", async () => {
+    const file = path.join(sessionsDir, "2026", "12", "26", "rollout-2026-12-26T10-40-00-reinc.jsonl");
+    fs.writeFileSync(file, makeSessionLines("s-a1", "/proj/a", "t1", "初回A"));
+
+    const emitted: TurnRecord[] = [];
+    const watcher = new CodexWatcher({
+      cwd: "/proj/a",
+      all: false,
+      history: true,
+      intervalMs: 60_000,
+      sessionsDir,
+    });
+    await watcher.start((rec) => emitted.push(rec));
+    assert.equal(emitted.length, 1);
+
+    // Replace with project B -> becomes ignored
+    const tmpB = `${file}.tmpB`;
+    fs.writeFileSync(tmpB, makeSessionLines("s-b1", "/proj/b", "t1", "別B"));
+    fs.renameSync(tmpB, file);
+    await watcher.pollOnce();
+    assert.equal(emitted.length, 1);
+
+    // Replace again with project A -> must recover and emit
+    const tmpA2 = `${file}.tmpA2`;
+    fs.writeFileSync(tmpA2, makeSessionLines("s-a2", "/proj/a", "t1", "復帰A"));
+    fs.renameSync(tmpA2, file);
+    await watcher.pollOnce();
+    watcher.stop();
+
+    assert.equal(emitted.length, 2);
+    assert.equal(emitted[1].session_id, "s-a2");
+    assert.equal(emitted[1].prompt_preview, "復帰A");
+  });
 });
