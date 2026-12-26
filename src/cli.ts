@@ -5,7 +5,7 @@ import { formatTurnText } from "./formatters/text.js";
 import { CodexWatcher } from "./providers/codex/watcher.js";
 import type { TurnRecord } from "./types.js";
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 
 const HELP_TEXT = `turnlens - Per-turn metrics visualizer for AI coding CLIs
 
