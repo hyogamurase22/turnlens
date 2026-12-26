@@ -2,7 +2,7 @@
 
 Per-turn metrics visualizer for AI coding CLIs.
 
-ユーザーの発話から AI の最終返答までの「1往復（1ターン）」を区切りとして、裏側で走った複数回の API コール・トークン消費量・ツール呼び出し内訳・API 定価換算コスト（USD 参考値）をリアルタイムに可視化する CLI ツールです。
+ユーザーの発話から AI の最終返答までの「1往復（1ターン）」を区切りとして、裏側で走った複数回の API コール・トークン消費量・ツール呼び出し内訳をリアルタイムに可視化する CLI ツールです。
 
 ## 対応 CLI
 
@@ -46,8 +46,7 @@ node dist/src/cli.js --file ~/.codex/sessions/YYYY/MM/DD/rollout-....jsonl --his
 [Turn #4 | 5 calls | 14.2s] "ログのパーサーを修正してテストを..."
 Tokens  : in 12,450 | cache_w 0 | cache_r 48,200 | out 1,180
 Tools   : exec x3 | web_search x2
-Cost    : token $0.06 + tools $0.02 = $0.08
-Session : 4 turns | in 41,200 | cache_r 160,500 | out 4,920 | $0.31
+Session : 4 turns | in 41,200 | cache_r 160,500 | out 4,920
 ```
 
 ## テスト

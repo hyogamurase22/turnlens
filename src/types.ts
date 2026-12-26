@@ -6,16 +6,9 @@ export interface TokenUsage {
   reasoning?: number;
 }
 
-export interface CostEstimate {
-  tokens: number | null;
-  tools: number;
-  total: number | null;
-}
-
 export interface SessionTotals {
   turns: number;
   tokens: TokenUsage;
-  estimated_cost_usd: number | null;
 }
 
 export interface TurnRecord {
@@ -30,6 +23,5 @@ export interface TurnRecord {
   duration_sec: number;
   tokens: TokenUsage;
   tools: Record<string, number>;
-  estimated_cost_usd: CostEstimate;
   session_totals: SessionTotals;
 }

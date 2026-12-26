@@ -18,7 +18,6 @@
 src/
   cli.ts                 # エントリポイント（引数パース・実行制御・シグナル処理）
   types.ts               # CLI共通データモデル（TurnRecord, SessionTotals 等）
-  pricing.ts             # モデル・ツール単価テーブルとUSD換算ロジック
   formatters/
     text.ts              # 人間向けログ流し型フォーマッタ
     json.ts              # 1ターン=1行のJSONLフォーマッタ
@@ -29,8 +28,9 @@ src/
       parser.ts          # JSONL行イベント → TurnRecord 変換ステートマシン
       watcher.ts         # 対象セッションの自動追従・差分読み込み
 test/
+  cli.test.ts            # CLI E2Eテスト
   codex-parser.test.ts   # ターン分割・トークン算出・ツール集計・異常系テスト
-  pricing.test.ts        # 単価計算・未知モデル時の挙動テスト
+  codex-watcher.test.ts  # リアルタイム監視・置き換え・切り詰め・異常系テスト
   formatters.test.ts     # テキスト・JSONL出力テスト
 ```
 
@@ -98,7 +98,7 @@ export interface TurnRecord {
 | ターン開始・モデル | `event_msg(task_started)` / `turn_context` | `turn_id` でターン状態を初期化し、`model` を記録 |
 | ユーザー発言抜粋 | `event_msg(item_completed)` の `UserMessage` | テキストを1行化し先頭30文字程度にトリミング |
 | APIコール・トークン | `token_usage_record` | `turn_id` ごとにレコード数を `api_calls` として加算。`input_new = max(0, input_tokens - cached_input_tokens)`、`cache_read = cached_input_tokens`、`cache_creation = cache_write_input_tokens`、`output = output_tokens`、`reasoning = reasoning_output_tokens`。古いログで `token_usage_record` が無い場合のみ `event_msg(token_count)` にフォールバック |
-| ツール内訳 | `event_msg(item_completed)` | `CommandExecution` → `exec`、`FileChange` → `file_edit`、`McpToolCall` → `mcp:<server>/<tool>`、`CollabAgentToolCall` → `agent`、`WebSearch` → `web_search` として回数を集計 |
+| ツール内訳 | `event_msg(item_completed)` | `CommandExecution` → `exec`、`FileChange` → `file_edit`、`McpToolCall` → `mcp:<server>/<tool>`、`CollabAgentToolCall` → `agent`、`WebSearch` / `Extension(kind: "web.search")` → `web_search`（その他 `Extension` は `kind` を集計） |
 | ターン完了・秒数 | `event_msg(task_complete)` / `event_msg(turn_aborted)` | `duration_ms / 1000` を `duration_sec` とし、完成した `TurnRecord` を emit |
 
 ### 5.2 リアルタイム監視とセッション追従
@@ -107,9 +107,3 @@ export interface TurnRecord {
 - **周期分離ポーリング**：macOS の `fs.watch` 取りこぼしを避け、追跡中ファイルの差分確認（`--interval` 既定 500ms）と新規セッションファイルの探索（3000ms）を分離して常駐負荷を抑える。
 - **起動時の同期**：既存セッションを発見した際は先頭から全行をパーサーに流して `session_totals` とターン番号を正確に復元し、`--history` 未指定時は同期中に emit された過去ターンを表示せず捨てる。
 - **セッション自動切替**：`realpath` 正規化後の `cwd` が完全一致する新しい `rollout-*.jsonl` が作られた場合、自動で新セッションへ追従する。
-
-## 6. 単価テーブルと未知モデル対応
-
-- `src/pricing.ts` に内蔵の固定単価テーブル（1MトークンあたりUSD、および `web_search` 等のツール付加単価）を参照元・最終確認日付きで定義する。
-- モデル名は **完全一致** または **日付スナップショット（`<model>-YYYY-MM-DD`）** のみ適用する。
-- 未登録モデルや派生モデル（例：`gpt-5.4-mini` や最新プレビューモデル等）の場合はエラーにせず `tokens` コストを `null` とし、テキスト表示では `N/A` としてトークン数・ツール回数の可視化を継続する。

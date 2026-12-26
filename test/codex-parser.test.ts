@@ -96,7 +96,7 @@ describe("CodexSessionParser", () => {
         payload: {
           type: "item_completed",
           turn_id: "turn-1",
-          item: { type: "WebSearch", query: "turnlens" },
+          item: { type: "Extension", kind: "web.search" },
         },
       },
       {
@@ -380,13 +380,5 @@ describe("CodexSessionParser", () => {
     assert.equal(records[1].session_totals.tokens.input_new, 16400);
     assert.equal(records[1].session_totals.tokens.cache_read, 198375);
     assert.equal(records[1].session_totals.tokens.output, 1689);
-
-    // Verify USD cost calculation on anonymized real fixture (gpt-5.4: in $2.5/1M, cache_r $0.25/1M, out $15/1M)
-    assert.equal(records[0].estimated_cost_usd.tokens, 0.037803);
-    assert.equal(records[0].estimated_cost_usd.tools, 0);
-    assert.equal(records[0].estimated_cost_usd.total, 0.037803);
-    assert.equal(records[1].estimated_cost_usd.tokens, 0.078126);
-    assert.equal(records[1].estimated_cost_usd.total, 0.078126);
-    assert.equal(records[1].session_totals.estimated_cost_usd, 0.115929);
   });
 });

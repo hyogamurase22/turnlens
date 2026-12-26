@@ -1,4 +1,3 @@
-import { estimateTurnCost } from "../../pricing.js";
 import type { TokenUsage, TurnRecord } from "../../types.js";
 import { isMainThreadMeta } from "./paths.js";
 
@@ -81,6 +80,11 @@ function classifyToolItem(item: Record<string, unknown>): string | null {
       return "agent";
     case "WebSearch":
       return "web_search";
+    case "Extension": {
+      const kind = typeof item.kind === "string" ? item.kind.trim() : "";
+      if (!kind) return "extension";
+      return kind.replace(/\./g, "_");
+    }
     default:
       return null;
   }
@@ -113,7 +117,6 @@ export class CodexSessionParser {
   private lastModel: string | null = null;
   private completedTurns = 0;
   private sessionTokens: TokenUsage = emptyTokens();
-  private sessionCostUsd: number | null = 0;
   private lastFallbackTotalKey: string | null = null;
 
   get meta(): SessionMetaState {
@@ -279,7 +282,6 @@ export class CodexSessionParser {
 
         const durationMs = asNumber(p.duration_ms);
         const durationSec = Math.round((durationMs / 1000) * 10) / 10;
-        const cost = estimateTurnCost(turn.model, tokens, turn.tools);
 
         this.completedTurns += 1;
         this.sessionTokens.input_new += tokens.input_new;
@@ -287,12 +289,6 @@ export class CodexSessionParser {
         this.sessionTokens.cache_read += tokens.cache_read;
         this.sessionTokens.output += tokens.output;
         this.sessionTokens.reasoning = (this.sessionTokens.reasoning ?? 0) + (tokens.reasoning ?? 0);
-
-        if (this.sessionCostUsd !== null && cost.total !== null) {
-          this.sessionCostUsd = Number((this.sessionCostUsd + cost.total).toFixed(6));
-        } else {
-          this.sessionCostUsd = null;
-        }
 
         const record: TurnRecord = {
           provider: "codex",
@@ -306,11 +302,9 @@ export class CodexSessionParser {
           duration_sec: durationSec,
           tokens: { ...tokens },
           tools: { ...turn.tools },
-          estimated_cost_usd: cost,
           session_totals: {
             turns: this.completedTurns,
             tokens: { ...this.sessionTokens },
-            estimated_cost_usd: this.sessionCostUsd,
           },
         };
 
