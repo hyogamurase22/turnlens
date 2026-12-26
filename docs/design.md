@@ -61,10 +61,9 @@ export interface TokenUsage {
   reasoning?: number;
 }
 
-export interface CostEstimate {
-  tokens: number | null; // 未登録モデル時は null
-  tools: number;
-  total: number | null;
+export interface SessionTotals {
+  turns: number;
+  tokens: TokenUsage;
 }
 
 export interface TurnRecord {
@@ -79,12 +78,7 @@ export interface TurnRecord {
   duration_sec: number;
   tokens: TokenUsage;
   tools: Record<string, number>;
-  estimated_cost_usd: CostEstimate;
-  session_totals: {
-    turns: number;
-    tokens: TokenUsage;
-    estimated_cost_usd: number | null;
-  };
+  session_totals: SessionTotals;
 }
 ```
 

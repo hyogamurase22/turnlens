@@ -381,4 +381,52 @@ describe("CodexSessionParser", () => {
     assert.equal(records[1].session_totals.tokens.cache_read, 198375);
     assert.equal(records[1].session_totals.tokens.output, 1689);
   });
+
+  it("handles legacy WebSearch, Extension variants, missing kind, and prototype-like names safely", () => {
+    const parser = new CodexSessionParser();
+    const events = [
+      { type: "session_meta", payload: { session_id: "s-ext", cwd: "/w", thread_source: "user" } },
+      { type: "event_msg", payload: { type: "task_started", turn_id: "t1" } },
+      {
+        type: "event_msg",
+        payload: { type: "item_completed", turn_id: "t1", item: { type: "WebSearch", query: "legacy" } },
+      },
+      {
+        type: "event_msg",
+        payload: { type: "item_completed", turn_id: "t1", item: { type: "Extension", kind: "web.search" } },
+      },
+      {
+        type: "event_msg",
+        payload: { type: "item_completed", turn_id: "t1", item: { type: "Extension", kind: "foo.bar" } },
+      },
+      {
+        type: "event_msg",
+        payload: { type: "item_completed", turn_id: "t1", item: { type: "Extension", kind: "foo_bar" } },
+      },
+      {
+        type: "event_msg",
+        payload: { type: "item_completed", turn_id: "t1", item: { type: "Extension" } },
+      },
+      {
+        type: "event_msg",
+        payload: { type: "item_completed", turn_id: "t1", item: { type: "Extension", kind: "constructor" } },
+      },
+      {
+        type: "event_msg",
+        payload: { type: "item_completed", turn_id: "t1", item: { type: "Extension", kind: "__proto__" } },
+      },
+      { type: "event_msg", payload: { type: "task_complete", turn_id: "t1", duration_ms: 1000 } },
+    ];
+
+    const records = feedLines(parser, events);
+    assert.equal(records.length, 1);
+    const tools = records[0].tools;
+    assert.equal(tools["web_search"], 2);
+    assert.equal(tools["foo.bar"], 1);
+    assert.equal(tools["foo_bar"], 1);
+    assert.equal(tools["extension"], 1);
+    assert.equal(tools["constructor"], 1);
+    assert.equal(Object.prototype.hasOwnProperty.call(tools, "__proto__"), true);
+    assert.equal(Object.getOwnPropertyDescriptor(tools, "__proto__")?.value, 1);
+  });
 });

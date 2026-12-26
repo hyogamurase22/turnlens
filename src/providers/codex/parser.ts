@@ -16,7 +16,7 @@ interface ActiveTurn {
   primaryTokens: TokenUsage;
   fallbackApiCalls: number;
   fallbackTokens: TokenUsage;
-  tools: Record<string, number>;
+  tools: Map<string, number>;
 }
 
 const PROMPT_PREVIEW_LIMIT = 30;
@@ -83,7 +83,8 @@ function classifyToolItem(item: Record<string, unknown>): string | null {
     case "Extension": {
       const kind = typeof item.kind === "string" ? item.kind.trim() : "";
       if (!kind) return "extension";
-      return kind.replace(/\./g, "_");
+      if (kind === "web.search") return "web_search";
+      return kind;
     }
     default:
       return null;
@@ -134,7 +135,7 @@ export class CodexSessionParser {
         primaryTokens: emptyTokens(),
         fallbackApiCalls: 0,
         fallbackTokens: emptyTokens(),
-        tools: {},
+        tools: new Map<string, number>(),
       };
       this.turns.set(turnId, turn);
     }
@@ -236,7 +237,7 @@ export class CodexSessionParser {
 
         const toolName = classifyToolItem(itemRec);
         if (toolName) {
-          turn.tools[toolName] = (turn.tools[toolName] ?? 0) + 1;
+          turn.tools.set(toolName, (turn.tools.get(toolName) ?? 0) + 1);
         }
         return [];
       }
@@ -290,6 +291,16 @@ export class CodexSessionParser {
         this.sessionTokens.output += tokens.output;
         this.sessionTokens.reasoning = (this.sessionTokens.reasoning ?? 0) + (tokens.reasoning ?? 0);
 
+        const toolsObj: Record<string, number> = {};
+        for (const [name, count] of turn.tools.entries()) {
+          Object.defineProperty(toolsObj, name, {
+            value: count,
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          });
+        }
+
         const record: TurnRecord = {
           provider: "codex",
           session_id: this._meta.sessionId ?? "unknown",
@@ -301,7 +312,7 @@ export class CodexSessionParser {
           api_calls: apiCalls,
           duration_sec: durationSec,
           tokens: { ...tokens },
-          tools: { ...turn.tools },
+          tools: toolsObj,
           session_totals: {
             turns: this.completedTurns,
             tokens: { ...this.sessionTokens },
