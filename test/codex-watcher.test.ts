@@ -448,4 +448,36 @@ describe("CodexWatcher", () => {
     assert.equal(emitted[1].session_id, "s-a2");
     assert.equal(emitted[1].prompt_preview, "復帰A");
   });
+
+  it("discards stale state on 0-byte truncate and does not mix sessions when rewritten larger", async () => {
+    const file = path.join(sessionsDir, "2026", "12", "26", "rollout-2026-12-26T10-50-00-zero.jsonl");
+    fs.writeFileSync(file, makeSessionLines("s-a", "/proj/a", "t1", "A初回"));
+
+    const emitted: TurnRecord[] = [];
+    const watcher = new CodexWatcher({
+      cwd: "/proj/a",
+      all: false,
+      history: true,
+      intervalMs: 60_000,
+      sessionsDir,
+    });
+    await watcher.start((rec) => emitted.push(rec));
+    assert.equal(emitted.length, 1);
+
+    // Truncate to 0 bytes and poll while empty
+    fs.truncateSync(file, 0);
+    await watcher.pollOnce();
+
+    // Rewrite same file with a larger session from another project /proj/b
+    fs.writeFileSync(
+      file,
+      makeSessionLines("s-b", "/proj/b", "t1", "プロジェクトBのとても長いプロンプトで元より大きくする") +
+        makeTurnLines("t2", "B2ターン目"),
+    );
+    await watcher.pollOnce();
+    watcher.stop();
+
+    assert.equal(emitted.length, 1);
+    assert.equal(emitted[0].session_id, "s-a");
+  });
 });

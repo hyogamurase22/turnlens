@@ -12,6 +12,7 @@ interface TrackedFile {
   offset: number;
   remainderChunks: Buffer[];
   parser: CodexSessionParser;
+  needsMetaCheck: boolean;
 }
 
 interface IgnoredFileState {
@@ -144,6 +145,7 @@ export class CodexWatcher implements SessionWatcher {
           offset: 0,
           remainderChunks: [],
           parser: new CodexSessionParser(),
+          needsMetaCheck: false,
         };
         this.tracked.set(filePath, state);
         this.readDelta(state, !isInitial || this.options.history);
@@ -171,21 +173,25 @@ export class CodexWatcher implements SessionWatcher {
     const truncated = stat.size < state.offset;
 
     if (replaced || truncated) {
-      if (!this.options.file) {
-        const decision = this.shouldTrackFile(state.filePath);
-        if (decision === "ignore") {
-          this.ignored.set(state.filePath, { dev: stat.dev, ino: stat.ino, size: stat.size });
-          return false;
-        }
-        if (decision === "retry") {
-          return true;
-        }
-      }
+      // Discard stale state immediately so a 0-byte truncate followed by a larger rewrite never mixes sessions
       state.dev = stat.dev;
       state.ino = stat.ino;
       state.offset = 0;
       state.remainderChunks = [];
       state.parser = new CodexSessionParser();
+      state.needsMetaCheck = !this.options.file;
+    }
+
+    if (state.needsMetaCheck) {
+      const decision = this.shouldTrackFile(state.filePath);
+      if (decision === "ignore") {
+        this.ignored.set(state.filePath, { dev: stat.dev, ino: stat.ino, size: stat.size });
+        return false;
+      }
+      if (decision === "retry") {
+        return true;
+      }
+      state.needsMetaCheck = false;
     }
 
     if (stat.size <= state.offset) {
