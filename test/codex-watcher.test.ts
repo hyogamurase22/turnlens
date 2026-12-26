@@ -1,0 +1,247 @@
+import { describe, it, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { CodexWatcher } from "../src/providers/codex/watcher.js";
+import type { TurnRecord } from "../src/types.js";
+
+function makeSessionLines(sessionId: string, cwd: string, turnId: string, prompt: string, threadSource = "user"): string {
+  const events = [
+    { type: "session_meta", payload: { session_id: sessionId, cwd, thread_source: threadSource } },
+    { type: "event_msg", payload: { type: "task_started", turn_id: turnId } },
+    { type: "turn_context", payload: { turn_id: turnId, model: "gpt-5.4", cwd } },
+    {
+      type: "event_msg",
+      payload: {
+        type: "item_completed",
+        turn_id: turnId,
+        item: { type: "UserMessage", content: [{ type: "text", text: prompt }] },
+      },
+    },
+    {
+      type: "token_usage_record",
+      payload: {
+        turn_id: turnId,
+        model: "gpt-5.4",
+        usage: { input_tokens: 1000, cached_input_tokens: 500, cache_write_input_tokens: 0, output_tokens: 100 },
+      },
+    },
+    { type: "event_msg", payload: { type: "task_complete", turn_id: turnId, duration_ms: 1500 } },
+  ];
+  return events.map((e) => JSON.stringify(e)).join("\n") + "\n";
+}
+
+function makeTurnLines(turnId: string, prompt: string): string {
+  const events = [
+    { type: "event_msg", payload: { type: "task_started", turn_id: turnId } },
+    {
+      type: "event_msg",
+      payload: {
+        type: "item_completed",
+        turn_id: turnId,
+        item: { type: "UserMessage", content: [{ type: "text", text: prompt }] },
+      },
+    },
+    {
+      type: "token_usage_record",
+      payload: {
+        turn_id: turnId,
+        model: "gpt-5.4",
+        usage: { input_tokens: 2000, cached_input_tokens: 1000, cache_write_input_tokens: 0, output_tokens: 200 },
+      },
+    },
+    { type: "event_msg", payload: { type: "task_complete", turn_id: turnId, duration_ms: 2500 } },
+  ];
+  return events.map((e) => JSON.stringify(e)).join("\n") + "\n";
+}
+
+describe("CodexWatcher", () => {
+  let tmpDir: string;
+  let sessionsDir: string;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "turnlens-test-"));
+    sessionsDir = path.join(tmpDir, "sessions");
+    fs.mkdirSync(path.join(sessionsDir, "2026", "12", "26"), { recursive: true });
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("skips pre-existing turns by default and emits newly appended turns (including split lines)", async () => {
+    const file = path.join(sessionsDir, "2026", "12", "26", "rollout-2026-12-26T09-00-00-s1.jsonl");
+    fs.writeFileSync(file, makeSessionLines("s1", "/proj/a", "t1", "既存ターン"));
+
+    const emitted: TurnRecord[] = [];
+    const watcher = new CodexWatcher({
+      cwd: "/proj/a",
+      all: false,
+      history: false,
+      intervalMs: 60_000,
+      sessionsDir,
+    });
+
+    await watcher.start((rec) => emitted.push(rec));
+    assert.equal(emitted.length, 0);
+
+    // Append turn 2 in two chunks (simulating partial write without trailing newline)
+    const turn2 = makeTurnLines("t2", "新しいターン");
+    const splitAt = turn2.length - 10;
+    fs.appendFileSync(file, turn2.slice(0, splitAt));
+    await watcher.pollOnce();
+    assert.equal(emitted.length, 0);
+
+    fs.appendFileSync(file, turn2.slice(splitAt));
+    await watcher.pollOnce();
+    watcher.stop();
+
+    assert.equal(emitted.length, 1);
+    assert.equal(emitted[0].turn, 2);
+    assert.equal(emitted[0].prompt_preview, "新しいターン");
+    assert.equal(emitted[0].session_totals.turns, 2);
+  });
+
+  it("emits pre-existing turns when history=true", async () => {
+    const file = path.join(sessionsDir, "2026", "12", "26", "rollout-2026-12-26T09-00-00-s1.jsonl");
+    fs.writeFileSync(file, makeSessionLines("s1", "/proj/a", "t1", "過去ターン"));
+
+    const emitted: TurnRecord[] = [];
+    const watcher = new CodexWatcher({
+      cwd: "/proj/a",
+      all: false,
+      history: true,
+      intervalMs: 60_000,
+      sessionsDir,
+    });
+
+    await watcher.start((rec) => emitted.push(rec));
+    watcher.stop();
+
+    assert.equal(emitted.length, 1);
+    assert.equal(emitted[0].turn, 1);
+    assert.equal(emitted[0].prompt_preview, "過去ターン");
+  });
+
+  it("follows new sessions in the same cwd, ignores other cwd unless all=true, and ignores subagents", async () => {
+    const emittedCwd: TurnRecord[] = [];
+    const watcher = new CodexWatcher({
+      cwd: "/proj/a",
+      all: false,
+      history: false,
+      intervalMs: 60_000,
+      sessionsDir,
+    });
+    await watcher.start((rec) => emittedCwd.push(rec));
+
+    // New session in same cwd
+    const fSame = path.join(sessionsDir, "2026", "12", "26", "rollout-2026-12-26T09-05-00-s2.jsonl");
+    fs.writeFileSync(fSame, makeSessionLines("s2", "/proj/a", "t1", "同じプロジェクト"));
+
+    // New session in different cwd (should be ignored)
+    const fOther = path.join(sessionsDir, "2026", "12", "26", "rollout-2026-12-26T09-05-01-s3.jsonl");
+    fs.writeFileSync(fOther, makeSessionLines("s3", "/proj/b", "t1", "別プロジェクト"));
+
+    // New subagent session in same cwd (should be ignored)
+    const fSub = path.join(sessionsDir, "2026", "12", "26", "rollout-2026-12-26T09-05-02-s4.jsonl");
+    fs.writeFileSync(fSub, makeSessionLines("s4", "/proj/a", "t1", "サブエージェント", "subagent"));
+
+    await watcher.pollOnce();
+    watcher.stop();
+
+    assert.equal(emittedCwd.length, 1);
+    assert.equal(emittedCwd[0].session_id, "s2");
+
+    // With all=true and history=true, both s2 and s3 are included, still excluding subagent s4
+    const emittedAll: TurnRecord[] = [];
+    const watcherAll = new CodexWatcher({
+      cwd: "/proj/a",
+      all: true,
+      history: true,
+      intervalMs: 60_000,
+      sessionsDir,
+    });
+    await watcherAll.start((rec) => emittedAll.push(rec));
+    watcherAll.stop();
+
+    const ids = emittedAll.map((r) => r.session_id).sort();
+    assert.deepEqual(ids, ["s2", "s3"]);
+  });
+
+  it("handles UTF-8 multibyte split writes without corruption", async () => {
+    const file = path.join(sessionsDir, "2026", "12", "26", "rollout-2026-12-26T09-10-00-utf8.jsonl");
+    fs.writeFileSync(file, makeSessionLines("s-utf8", "/proj/a", "t1", "最初"));
+
+    const emitted: TurnRecord[] = [];
+    const watcher = new CodexWatcher({
+      cwd: "/proj/a",
+      all: false,
+      history: false,
+      intervalMs: 60_000,
+      sessionsDir,
+    });
+    await watcher.start((rec) => emitted.push(rec));
+
+    const turn2Buf = Buffer.from(makeTurnLines("t2", "日本語マルチバイト分割テスト"), "utf8");
+    const targetByteIdx = turn2Buf.indexOf(Buffer.from("日本語", "utf8")) + 1; // mid-character split
+    fs.appendFileSync(file, turn2Buf.subarray(0, targetByteIdx));
+    await watcher.pollOnce();
+    assert.equal(emitted.length, 0);
+
+    fs.appendFileSync(file, turn2Buf.subarray(targetByteIdx));
+    await watcher.pollOnce();
+    watcher.stop();
+
+    assert.equal(emitted.length, 1);
+    assert.equal(emitted[0].prompt_preview, "日本語マルチバイト分割テスト");
+  });
+
+  it("resets tracking when a log file is truncated and recreated", async () => {
+    const file = path.join(sessionsDir, "2026", "12", "26", "rollout-2026-12-26T09-20-00-trunc.jsonl");
+    fs.writeFileSync(
+      file,
+      makeSessionLines("s-trunc", "/proj/a", "t1", "長い最初のプロンプトメッセージでファイルサイズを大きくする") +
+        makeTurnLines("t2", "2ターン目"),
+    );
+
+    const emitted: TurnRecord[] = [];
+    const watcher = new CodexWatcher({
+      cwd: "/proj/a",
+      all: false,
+      history: false,
+      intervalMs: 60_000,
+      sessionsDir,
+    });
+    await watcher.start((rec) => emitted.push(rec));
+    assert.equal(emitted.length, 0);
+
+    // Truncate and write a smaller new session
+    fs.writeFileSync(file, makeSessionLines("s-trunc-new", "/proj/a", "t-new", "再作成後"));
+    await watcher.pollOnce();
+    watcher.stop();
+
+    assert.equal(emitted.length, 1);
+    assert.equal(emitted[0].session_id, "s-trunc-new");
+    assert.equal(emitted[0].turn, 1);
+    assert.equal(emitted[0].prompt_preview, "再作成後");
+  });
+
+  it("matches cwd strictly so child project directories are excluded by default", async () => {
+    const fChild = path.join(sessionsDir, "2026", "12", "26", "rollout-2026-12-26T09-30-00-child.jsonl");
+    fs.writeFileSync(fChild, makeSessionLines("s-child", "/proj/a/other-repo", "t1", "別リポジトリ"));
+
+    const emitted: TurnRecord[] = [];
+    const watcher = new CodexWatcher({
+      cwd: "/proj/a",
+      all: false,
+      history: true,
+      intervalMs: 60_000,
+      sessionsDir,
+    });
+    await watcher.start((rec) => emitted.push(rec));
+    watcher.stop();
+
+    assert.equal(emitted.length, 0);
+  });
+});
