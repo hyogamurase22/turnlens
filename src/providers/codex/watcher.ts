@@ -7,8 +7,10 @@ import { getCodexSessionsDir, isCwdMatch, listSessionFiles, readSessionMeta } fr
 
 interface TrackedFile {
   filePath: string;
+  dev: number;
+  ino: number;
   offset: number;
-  remainder: Buffer;
+  remainderChunks: Buffer[];
   parser: CodexSessionParser;
 }
 
@@ -35,7 +37,10 @@ export class CodexWatcher implements SessionWatcher {
 
     if (this.options.file) {
       const target = path.resolve(this.options.file);
-      // Fail fast when an explicit --file path does not exist or cannot be read
+      const stat = fs.statSync(target);
+      if (!stat.isFile()) {
+        throw new Error(`Not a regular file: ${this.options.file}`);
+      }
       fs.accessSync(target, fs.constants.R_OK);
     }
 
@@ -44,7 +49,9 @@ export class CodexWatcher implements SessionWatcher {
     if (this.options.intervalMs > 0) {
       this.timer = setInterval(() => {
         const shouldDiscover = Date.now() - this.lastDiscoveryAt >= DISCOVERY_INTERVAL_MS;
-        void this.pollInternal(shouldDiscover);
+        void this.pollInternal(shouldDiscover).catch((err) => {
+          process.stderr.write(`turnlens poll error: ${err instanceof Error ? err.message : String(err)}\n`);
+        });
       }, this.options.intervalMs);
     }
   }
@@ -70,6 +77,23 @@ export class CodexWatcher implements SessionWatcher {
     }
   }
 
+  private shouldTrackFile(filePath: string): "track" | "ignore" | "retry" {
+    if (this.options.file) {
+      return "track";
+    }
+    const meta = readSessionMeta(filePath);
+    if (!meta) {
+      return "retry";
+    }
+    if (!meta.isMainThread) {
+      return "ignore";
+    }
+    if (!this.options.all && !isCwdMatch(meta.cwd, this.options.cwd)) {
+      return "ignore";
+    }
+    return "track";
+  }
+
   private async scanFiles(isInitial: boolean, discoverNewFiles: boolean): Promise<void> {
     if (discoverNewFiles) {
       this.lastDiscoveryAt = Date.now();
@@ -80,26 +104,26 @@ export class CodexWatcher implements SessionWatcher {
       for (const filePath of candidateFiles) {
         if (this.ignored.has(filePath) || this.tracked.has(filePath)) continue;
 
-        if (!this.options.file) {
-          const meta = readSessionMeta(filePath);
-          if (!meta) {
-            // File may still be initializing; retry on next discovery cycle
-            continue;
-          }
-          if (!meta.isMainThread) {
-            this.ignored.add(filePath);
-            continue;
-          }
-          if (!this.options.all && !isCwdMatch(meta.cwd, this.options.cwd)) {
-            this.ignored.add(filePath);
-            continue;
-          }
+        const decision = this.shouldTrackFile(filePath);
+        if (decision === "retry") continue;
+        if (decision === "ignore") {
+          this.ignored.add(filePath);
+          continue;
+        }
+
+        let stat: fs.Stats;
+        try {
+          stat = fs.statSync(filePath);
+        } catch {
+          continue;
         }
 
         const state: TrackedFile = {
           filePath,
+          dev: stat.dev,
+          ino: stat.ino,
           offset: 0,
-          remainder: Buffer.alloc(0),
+          remainderChunks: [],
           parser: new CodexSessionParser(),
         };
         this.tracked.set(filePath, state);
@@ -107,54 +131,90 @@ export class CodexWatcher implements SessionWatcher {
       }
     }
 
-    for (const state of this.tracked.values()) {
-      this.readDelta(state, !isInitial || this.options.history);
+    for (const [filePath, state] of Array.from(this.tracked.entries())) {
+      const keep = this.readDelta(state, !isInitial || this.options.history);
+      if (!keep) {
+        this.tracked.delete(filePath);
+      }
     }
   }
 
-  private readDelta(state: TrackedFile, emit: boolean): void {
-    let size: number;
+  /** Returns false if the file should no longer be tracked after replacement. */
+  private readDelta(state: TrackedFile, emit: boolean): boolean {
+    let stat: fs.Stats;
     try {
-      size = fs.statSync(state.filePath).size;
+      stat = fs.statSync(state.filePath);
     } catch {
-      return;
+      return true;
     }
 
-    if (size < state.offset) {
-      // File was truncated or recreated; reset parser and read from the beginning
+    const replaced = stat.dev !== state.dev || stat.ino !== state.ino;
+    const truncated = stat.size < state.offset;
+
+    if (replaced || truncated) {
+      if (replaced && !this.options.file) {
+        const decision = this.shouldTrackFile(state.filePath);
+        if (decision === "ignore") {
+          this.ignored.add(state.filePath);
+          return false;
+        }
+        if (decision === "retry") {
+          return true;
+        }
+      }
+      state.dev = stat.dev;
+      state.ino = stat.ino;
       state.offset = 0;
-      state.remainder = Buffer.alloc(0);
+      state.remainderChunks = [];
       state.parser = new CodexSessionParser();
     }
 
-    if (size <= state.offset) {
-      return;
+    if (stat.size <= state.offset) {
+      return true;
     }
 
-    let fd: number | null = null;
+    // Isolate file I/O errors so parser / callback exceptions are never swallowed
+    let fd: number;
     try {
       fd = fs.openSync(state.filePath, "r");
+    } catch {
+      return true;
+    }
+
+    try {
       const chunkBuf = Buffer.allocUnsafe(READ_CHUNK_BYTES);
 
-      while (state.offset < size) {
-        const toRead = Math.min(READ_CHUNK_BYTES, size - state.offset);
-        const bytesRead = fs.readSync(fd, chunkBuf, 0, toRead, state.offset);
+      while (state.offset < stat.size) {
+        const toRead = Math.min(READ_CHUNK_BYTES, stat.size - state.offset);
+        let bytesRead: number;
+        try {
+          bytesRead = fs.readSync(fd, chunkBuf, 0, toRead, state.offset);
+        } catch {
+          break;
+        }
         if (bytesRead <= 0) break;
         state.offset += bytesRead;
 
-        const combined =
-          state.remainder.length > 0
-            ? Buffer.concat([state.remainder, chunkBuf.subarray(0, bytesRead)])
-            : Buffer.from(chunkBuf.subarray(0, bytesRead));
-
-        // Split on raw 0x0a byte before UTF-8 decoding to avoid corrupting multibyte chars across chunks
+        const slice = Buffer.from(chunkBuf.subarray(0, bytesRead));
         let lineStart = 0;
-        while (lineStart < combined.length) {
-          const nlIdx = combined.indexOf(0x0a, lineStart);
+
+        while (lineStart < slice.length) {
+          const nlIdx = slice.indexOf(0x0a, lineStart);
           if (nlIdx === -1) break;
-          const line = combined.subarray(lineStart, nlIdx).toString("utf8");
+
+          const segment = slice.subarray(lineStart, nlIdx);
           lineStart = nlIdx + 1;
 
+          let lineBuf: Buffer;
+          if (state.remainderChunks.length > 0) {
+            state.remainderChunks.push(segment);
+            lineBuf = Buffer.concat(state.remainderChunks);
+            state.remainderChunks = [];
+          } else {
+            lineBuf = segment;
+          }
+
+          const line = lineBuf.toString("utf8");
           const records = state.parser.feedLine(line);
           if (emit && this.onTurn) {
             for (const rec of records) {
@@ -163,19 +223,18 @@ export class CodexWatcher implements SessionWatcher {
           }
         }
 
-        state.remainder =
-          lineStart < combined.length ? Buffer.from(combined.subarray(lineStart)) : Buffer.alloc(0);
-      }
-    } catch {
-      return;
-    } finally {
-      if (fd !== null) {
-        try {
-          fs.closeSync(fd);
-        } catch {
-          // ignore close errors
+        if (lineStart < slice.length) {
+          state.remainderChunks.push(slice.subarray(lineStart));
         }
       }
+    } finally {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore close errors
+      }
     }
+
+    return true;
   }
 }

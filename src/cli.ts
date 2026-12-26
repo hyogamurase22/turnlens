@@ -56,14 +56,16 @@ async function main(): Promise<void> {
     return;
   }
 
+const MAX_INTERVAL_MS = 2_147_483_647;
+
   if (!/^\d+$/.test(values.interval)) {
-    process.stderr.write("Error: --interval must be an integer >= 50\n");
+    process.stderr.write(`Error: --interval must be an integer between 50 and ${MAX_INTERVAL_MS}\n`);
     process.exitCode = 1;
     return;
   }
   const intervalMs = Number.parseInt(values.interval, 10);
-  if (!Number.isSafeInteger(intervalMs) || intervalMs < 50) {
-    process.stderr.write("Error: --interval must be an integer >= 50\n");
+  if (!Number.isSafeInteger(intervalMs) || intervalMs < 50 || intervalMs > MAX_INTERVAL_MS) {
+    process.stderr.write(`Error: --interval must be an integer between 50 and ${MAX_INTERVAL_MS}\n`);
     process.exitCode = 1;
     return;
   }
@@ -84,6 +86,8 @@ async function main(): Promise<void> {
     }
   };
 
+  await watcher.start(handleTurn);
+
   if (!values.json && !values.once) {
     const scope = values.file
       ? `file: ${values.file}`
@@ -92,8 +96,6 @@ async function main(): Promise<void> {
         : `cwd: ${process.cwd()}`;
     process.stderr.write(`turnlens watching Codex sessions (${scope})...\n\n`);
   }
-
-  await watcher.start(handleTurn);
 
   if (values.once) {
     watcher.stop();

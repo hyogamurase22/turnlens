@@ -244,4 +244,119 @@ describe("CodexWatcher", () => {
 
     assert.equal(emitted.length, 0);
   });
+
+  it("detects file replacement with same-sized or larger files via inode change", async () => {
+    const file = path.join(sessionsDir, "2026", "12", "26", "rollout-2026-12-26T09-40-00-rep.jsonl");
+    fs.writeFileSync(file, makeSessionLines("s-rep-1", "/proj/a", "t1", "AAAA"));
+
+    const emitted: TurnRecord[] = [];
+    const watcher = new CodexWatcher({
+      cwd: "/proj/a",
+      all: false,
+      history: false,
+      intervalMs: 60_000,
+      sessionsDir,
+    });
+    await watcher.start((rec) => emitted.push(rec));
+    assert.equal(emitted.length, 0);
+
+    // Replace via atomic rename with an exact same-sized file (new inode)
+    const tmpSame = `${file}.tmp1`;
+    fs.writeFileSync(tmpSame, makeSessionLines("s-rep-2", "/proj/a", "t2", "BBBB"));
+    fs.renameSync(tmpSame, file);
+    await watcher.pollOnce();
+
+    assert.equal(emitted.length, 1);
+    assert.equal(emitted[0].session_id, "s-rep-2");
+    assert.equal(emitted[0].prompt_preview, "BBBB");
+
+    // Replace via atomic rename with a larger file (new inode)
+    const tmpLarger = `${file}.tmp2`;
+    fs.writeFileSync(
+      tmpLarger,
+      makeSessionLines("s-rep-3", "/proj/a", "t3", "より大きいファイルに置き換えた場合のプロンプト"),
+    );
+    fs.renameSync(tmpLarger, file);
+    await watcher.pollOnce();
+    watcher.stop();
+
+    assert.equal(emitted.length, 2);
+    assert.equal(emitted[1].session_id, "s-rep-3");
+    assert.equal(emitted[1].turn, 1);
+  });
+
+  it("propagates unexpected errors thrown by onTurn callback instead of swallowing them", async () => {
+    const file = path.join(sessionsDir, "2026", "12", "26", "rollout-2026-12-26T09-50-00-err.jsonl");
+    fs.writeFileSync(file, makeSessionLines("s-err", "/proj/a", "t1", "エラー検証"));
+
+    const watcher = new CodexWatcher({
+      cwd: "/proj/a",
+      all: false,
+      history: true,
+      intervalMs: 60_000,
+      sessionsDir,
+    });
+
+    try {
+      await assert.rejects(
+        () =>
+          watcher.start(() => {
+            throw new Error("callback boom");
+          }),
+        /callback boom/,
+      );
+    } finally {
+      watcher.stop();
+    }
+  });
+
+  it("tracks concurrent appends across multiple sessions independently", async () => {
+    const f1 = path.join(sessionsDir, "2026", "12", "26", "rollout-2026-12-26T10-00-00-m1.jsonl");
+    const f2 = path.join(sessionsDir, "2026", "12", "26", "rollout-2026-12-26T10-00-01-m2.jsonl");
+    fs.writeFileSync(f1, makeSessionLines("m1", "/proj/a", "t1", "セッション1初回"));
+    fs.writeFileSync(f2, makeSessionLines("m2", "/proj/a", "t1", "セッション2初回"));
+
+    const emitted: TurnRecord[] = [];
+    const watcher = new CodexWatcher({
+      cwd: "/proj/a",
+      all: false,
+      history: false,
+      intervalMs: 60_000,
+      sessionsDir,
+    });
+    await watcher.start((rec) => emitted.push(rec));
+
+    fs.appendFileSync(f1, makeTurnLines("t2", "セッション1追加"));
+    fs.appendFileSync(f2, makeTurnLines("t2", "セッション2追加"));
+    await watcher.pollOnce();
+    watcher.stop();
+
+    assert.equal(emitted.length, 2);
+    const bySession = new Map(emitted.map((r) => [r.session_id, r]));
+    assert.equal(bySession.get("m1")?.session_totals.turns, 2);
+    assert.equal(bySession.get("m2")?.session_totals.turns, 2);
+    assert.equal(bySession.get("m1")?.prompt_preview, "セッション1追加");
+    assert.equal(bySession.get("m2")?.prompt_preview, "セッション2追加");
+  });
+
+  it("handles JSONL lines larger than the 64KB read chunk size", async () => {
+    const file = path.join(sessionsDir, "2026", "12", "26", "rollout-2026-12-26T10-10-00-big.jsonl");
+    const hugePrompt = "あ".repeat(40_000); // ~120KB in UTF-8
+    fs.writeFileSync(file, makeSessionLines("s-big", "/proj/a", "t1", hugePrompt));
+
+    const emitted: TurnRecord[] = [];
+    const watcher = new CodexWatcher({
+      cwd: "/proj/a",
+      all: false,
+      history: true,
+      intervalMs: 60_000,
+      sessionsDir,
+    });
+    await watcher.start((rec) => emitted.push(rec));
+    watcher.stop();
+
+    assert.equal(emitted.length, 1);
+    assert.equal(emitted[0].session_id, "s-big");
+    assert.equal(emitted[0].prompt_preview, `${"あ".repeat(30)}...`);
+  });
 });

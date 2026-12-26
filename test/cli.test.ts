@@ -22,7 +22,7 @@ describe("CLI E2E", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("stays resident in watch mode, emits appended turns, and exits cleanly on SIGINT", async () => {
+  it("stays resident in watch mode, emits appended turns after startup, and exits cleanly on SIGINT", async () => {
     const projectDir = path.join(tmpDir, "proj");
     fs.mkdirSync(projectDir, { recursive: true });
     const sessionFile = path.join(sessionsDir, "2026", "12", "26", "rollout-2026-12-26T09-00-00-e2e.jsonl");
@@ -44,24 +44,33 @@ describe("CLI E2E", () => {
       .join("\n") + "\n";
     fs.writeFileSync(sessionFile, initial);
 
-    const child = spawn(process.execPath, [CLI_PATH, "--json", "--interval", "50"], {
+    const child = spawn(process.execPath, [CLI_PATH, "--interval", "50"], {
       cwd: projectDir,
       env: { ...process.env, CODEX_SESSIONS_DIR: sessionsDir },
       stdio: ["ignore", "pipe", "pipe"],
     });
 
     let stdout = "";
+    let stderr = "";
     let exitedEarly = false;
     child.stdout.on("data", (chunk: Buffer) => {
       stdout += chunk.toString("utf8");
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
     });
     child.on("exit", () => {
       exitedEarly = true;
     });
 
-    // Wait longer than initial startup to verify it does not exit immediately
-    await new Promise((r) => setTimeout(r, 200));
+    // Wait deterministically for startup banner emitted after initial sync completes
+    const startDeadline = Date.now() + 3000;
+    while (!stderr.includes("watching Codex sessions") && !exitedEarly && Date.now() < startDeadline) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
     assert.equal(exitedEarly, false, "CLI should stay resident in watch mode");
+    assert.match(stderr, /watching Codex sessions/);
+    assert.equal(stdout, "");
 
     const turn2 = [
       { type: "event_msg", payload: { type: "task_started", turn_id: "t2" } },
@@ -88,7 +97,7 @@ describe("CLI E2E", () => {
     fs.appendFileSync(sessionFile, turn2);
 
     const deadline = Date.now() + 3000;
-    while (!stdout.includes("\n") && Date.now() < deadline) {
+    while (!stdout.includes("Session :") && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 50));
     }
 
@@ -98,13 +107,8 @@ describe("CLI E2E", () => {
     });
 
     assert.equal(exitCode, 0);
-    const lines = stdout.trim().split("\n").filter(Boolean);
-    assert.equal(lines.length, 1);
-    const rec = JSON.parse(lines[0]);
-    assert.equal(rec.turn, 2);
-    assert.equal(rec.prompt_preview, "リアルタイム追記テスト");
-    assert.equal(rec.tokens.input_new, 1000);
-    assert.equal(rec.session_totals.turns, 2);
+    assert.match(stdout, /\[Turn #2 \| 1 call \| 2\.3s\] "リアルタイム追記テスト"/);
+    assert.match(stdout, /Session : 2 turns/);
   });
 
   it("outputs JSONL accurately for --file --history --once --json", () => {
@@ -124,18 +128,24 @@ describe("CLI E2E", () => {
     assert.equal(t2.session_totals.turns, 2);
   });
 
-  it("exits with code 1 when --file does not exist", () => {
-    const res = spawnSync(
+  it("exits with code 1 when --file does not exist or is a directory", () => {
+    const missing = spawnSync(
       process.execPath,
       [CLI_PATH, "--file", path.join(tmpDir, "missing.jsonl"), "--once"],
       { encoding: "utf8" },
     );
-    assert.equal(res.status, 1);
-    assert.match(res.stderr, /Error:/);
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /Error:/);
+
+    const dirRes = spawnSync(process.execPath, [CLI_PATH, "--file", tmpDir, "--once"], {
+      encoding: "utf8",
+    });
+    assert.equal(dirRes.status, 1);
+    assert.match(dirRes.stderr, /Error:/);
   });
 
-  it("exits with code 1 when --interval is not a pure integer", () => {
-    for (const bad of ["500abc", "50.9", "-10", "10"]) {
+  it("exits with code 1 when --interval is invalid or exceeds 32-bit timer limit", () => {
+    for (const bad of ["500abc", "50.9", "-10", "10", "2147483648"]) {
       const res = spawnSync(process.execPath, [CLI_PATH, "--interval", bad, "--once"], {
         encoding: "utf8",
       });
