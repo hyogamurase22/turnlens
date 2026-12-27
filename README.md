@@ -14,30 +14,40 @@ Per-turn metrics visualizer for AI coding CLIs.
 
 - Node.js 22 以上
 
-## セットアップ
+## インストール / 実行
+
+### クローンせずに試す（`npx`）
 
 ```bash
+npx github:hyogamurase22/turnlens
+```
+
+### ローカルに `turnlens` コマンドとして登録する
+
+```bash
+git clone https://github.com/hyogamurase22/turnlens.git
+cd turnlens
 npm install
-npm run build
+npm link
 ```
 
 ## 使い方
 
 ```bash
 # カレントディレクトリの Codex セッションをリアルタイム監視（別ペイン常駐向け）
-node dist/src/cli.js
+turnlens
 
 # 全プロジェクトのセッションを横断監視
-node dist/src/cli.js --all
+turnlens --all
 
 # 起動前の既存ターンも含めて表示してから監視
-node dist/src/cli.js --history
+turnlens --history
 
 # 1ターン = 1行の JSONL で出力
-node dist/src/cli.js --json
+turnlens --json
 
 # 特定のセッションログを単発ダンプ
-node dist/src/cli.js --file ~/.codex/sessions/YYYY/MM/DD/rollout-....jsonl --history --once
+turnlens --file ~/.codex/sessions/YYYY/MM/DD/rollout-....jsonl --history --once
 ```
 
 ### 出力例
