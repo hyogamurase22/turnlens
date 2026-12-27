@@ -9,6 +9,10 @@ export interface WatchOptions {
   sessionsDir?: string;
 }
 
+export interface SessionParser {
+  feedLine(line: string): TurnRecord[];
+}
+
 export interface SessionWatcher {
   start(onTurn: (record: TurnRecord) => void): Promise<void>;
   stop(): void;

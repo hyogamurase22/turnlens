@@ -41,7 +41,7 @@ function makeRecord(overrides: Partial<TurnRecord> = {}): TurnRecord {
 describe("formatters", () => {
   it("formats human-readable multi-line turn summary", () => {
     const out = formatTurnText(makeRecord());
-    assert.match(out, /\[Turn #4 \| 5 calls \| 14\.2s\] "ログのパーサーを修正してテストを\.\.\."/);
+    assert.match(out, /\[Turn #4 \| codex \| 5 calls \| 14\.2s\] "ログのパーサーを修正してテストを\.\.\."/);
     assert.match(out, /Tokens\s*: in 12,450 \| cache_w 0 \| cache_r 48,200 \| out 1,180/);
     assert.match(out, /Tools\s*: exec x3 \| web_search x2/);
     assert.match(out, /Session\s*: 4 turns \| in 41,200 \| cache_r 160,500 \| out 4,920/);
@@ -58,7 +58,7 @@ describe("formatters", () => {
         },
       }),
     );
-    assert.match(out, /\[Turn #4 \| 5 calls \| 14\.2s \| aborted\]/);
+    assert.match(out, /\[Turn #4 \| codex \| 5 calls \| 14\.2s \| aborted\]/);
     assert.match(out, /Tools\s*: none/);
     assert.match(out, /Session\s*: 1 turn \| in 100 \| cache_r 0 \| out 10/);
   });

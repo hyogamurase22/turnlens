@@ -9,6 +9,7 @@ Per-turn metrics visualizer for AI coding CLIs.
 | CLI | 状態 | ログソース |
 | --- | --- | --- |
 | Codex CLI | 対応済み | `~/.codex/sessions/**/*.jsonl`（読み取り専用） |
+| Claude Code | 対応済み | `~/.claude/projects/**/*.jsonl`（読み取り専用） |
 
 ## 動作要件
 
@@ -34,8 +35,12 @@ npm link
 ## 使い方
 
 ```bash
-# カレントディレクトリの Codex セッションをリアルタイム監視（別ペイン常駐向け）
+# カレントディレクトリの Codex / Claude Code セッションを両方リアルタイム監視
 turnlens
+
+# 片方の CLI のみ監視（codex / claude / all）
+turnlens --provider claude
+turnlens --provider codex
 
 # 全プロジェクトのセッションを横断監視
 turnlens --all
@@ -53,8 +58,8 @@ turnlens --file ~/.codex/sessions/YYYY/MM/DD/rollout-....jsonl --history --once
 ### 出力例
 
 ```text
-[Turn #4 | 5 calls | 14.2s] "ログのパーサーを修正してテストを..."
-Tokens  : in 12,450 | cache_w 0 | cache_r 48,200 | out 1,180
+[Turn #4 | claude | 5 calls | 14.2s] "ログのパーサーを修正してテストを..."
+Tokens  : in 12,450 | cache_w 4,200 | cache_r 48,200 | out 1,180
 Tools   : exec x3 | web_search x2
 Session : 4 turns | in 41,200 | cache_r 160,500 | out 4,920
 ```

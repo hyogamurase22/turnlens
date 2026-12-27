@@ -23,14 +23,22 @@ src/
     json.ts              # 1ターン=1行のJSONLフォーマッタ
   providers/
     types.ts             # プロバイダ共通インターフェース
+    paths.ts             # パス正規化・cwd判定・JSONL走査の共通ユーティリティ
+    jsonl-watcher.ts     # 共通の堅牢 JSONL リアルタイム監視エンジン
     codex/
-      paths.ts           # ~/.codex/sessions 探索とcwd判定（OS依存箇所を隔離）
-      parser.ts          # JSONL行イベント → TurnRecord 変換ステートマシン
-      watcher.ts         # 対象セッションの自動追従・差分読み込み
+      paths.ts           # ~/.codex/sessions 探索と session_meta 読み取り
+      parser.ts          # Codex JSONL → TurnRecord 変換ステートマシン
+      watcher.ts         # CodexWatcher（JsonlDirectoryWatcher ラッパー）
+    claude/
+      paths.ts           # ~/.claude/projects 探索とヘッダ読み取り・subagents 除外
+      parser.ts          # Claude Code JSONL → TurnRecord 変換（message.id 重複排除）
+      watcher.ts         # ClaudeWatcher（JsonlDirectoryWatcher ラッパー）
 test/
   cli.test.ts            # CLI E2Eテスト
-  codex-parser.test.ts   # ターン分割・トークン算出・ツール集計・異常系テスト
-  codex-watcher.test.ts  # リアルタイム監視・置き換え・切り詰め・異常系テスト
+  codex-parser.test.ts   # Codex パーサーテスト
+  codex-watcher.test.ts  # 共通ウォッチャー・置き換え・切り詰め・異常系テスト
+  claude-parser.test.ts  # Claude Code パーサーテスト
+  claude-watcher.test.ts # Claude Code ウォッチャーテスト
   formatters.test.ts     # テキスト・JSONL出力テスト
 ```
 
@@ -42,6 +50,7 @@ turnlens [options]
 
 | オプション | 既定値 | 説明 |
 | --- | --- | --- |
+| `--provider <name>` | `all` | 監視対象 CLI（`all`, `codex`, `claude`） |
 | `--all` | `false` | 全プロジェクトのアクティブセッションを監視する（未指定時は `cwd` 一致のみ） |
 | `--json` | `false` | 1ターン完了ごとに JSONL 形式で標準出力へ書き出す |
 | `--history` | `false` | 起動時点で完了済みの既存ターンも出力してからリアルタイム追従する |

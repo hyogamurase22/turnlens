@@ -19,7 +19,7 @@ export function formatTurnText(record: TurnRecord): string {
   const statusPart = record.status === "aborted" ? " | aborted" : "";
   const callLabel = record.api_calls === 1 ? "1 call" : `${record.api_calls} calls`;
   const promptPart = record.prompt_preview ? ` "${record.prompt_preview}"` : "";
-  const header = `[Turn #${record.turn} | ${callLabel} | ${record.duration_sec.toFixed(1)}s${statusPart}]${promptPart}`;
+  const header = `[Turn #${record.turn} | ${record.provider} | ${callLabel} | ${record.duration_sec.toFixed(1)}s${statusPart}]${promptPart}`;
 
   const tokensLine = `Tokens  : in ${fmtInt(record.tokens.input_new)} | cache_w ${fmtInt(record.tokens.cache_creation)} | cache_r ${fmtInt(record.tokens.cache_read)} | out ${fmtInt(record.tokens.output)}`;
   const toolsLine = `Tools   : ${fmtTools(record.tools)}`;

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+export { isCwdMatch, listJsonlFiles as listSessionFiles } from "../paths.js";
 
 export interface SessionMetaInfo {
   sessionId: string;
@@ -16,34 +17,6 @@ export function getCodexSessionsDir(override?: string): string {
     return path.resolve(process.env.CODEX_SESSIONS_DIR);
   }
   return path.join(os.homedir(), ".codex", "sessions");
-}
-
-export function listSessionFiles(rootDir: string): string[] {
-  if (!fs.existsSync(rootDir)) {
-    return [];
-  }
-  const results: string[] = [];
-  const stack: string[] = [rootDir];
-
-  while (stack.length > 0) {
-    const dir = stack.pop()!;
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      const fullPath = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        stack.push(fullPath);
-      } else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
-        results.push(fullPath);
-      }
-    }
-  }
-
-  return results.sort();
 }
 
 export function isMainThreadMeta(payload: Record<string, unknown>): boolean {
@@ -114,20 +87,4 @@ export function readSessionMeta(filePath: string): SessionMetaInfo | null {
       }
     }
   }
-}
-
-function canonicalizePath(targetPath: string): string {
-  const resolved = path.resolve(targetPath);
-  try {
-    return fs.realpathSync(resolved);
-  } catch {
-    return resolved;
-  }
-}
-
-export function isCwdMatch(sessionCwd: string | null, targetCwd: string): boolean {
-  if (!sessionCwd) {
-    return false;
-  }
-  return canonicalizePath(sessionCwd) === canonicalizePath(targetCwd);
 }

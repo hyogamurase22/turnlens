@@ -6,7 +6,8 @@ import os from "node:os";
 import path from "node:path";
 
 const CLI_PATH = path.resolve("dist/src/cli.js");
-const FIXTURE_PATH = path.resolve("test/fixtures/codex-session-anonymized.jsonl");
+const CODEX_FIXTURE_PATH = path.resolve("test/fixtures/codex-session-anonymized.jsonl");
+const CLAUDE_FIXTURE_PATH = path.resolve("test/fixtures/claude-session-anonymized.jsonl");
 
 describe("CLI E2E", () => {
   let tmpDir: string;
@@ -44,7 +45,7 @@ describe("CLI E2E", () => {
       .join("\n") + "\n";
     fs.writeFileSync(sessionFile, initial);
 
-    const child = spawn(process.execPath, [CLI_PATH, "--interval", "50"], {
+    const child = spawn(process.execPath, [CLI_PATH, "--provider", "codex", "--interval", "50"], {
       cwd: projectDir,
       env: { ...process.env, CODEX_SESSIONS_DIR: sessionsDir },
       stdio: ["ignore", "pipe", "pipe"],
@@ -65,11 +66,11 @@ describe("CLI E2E", () => {
 
     // Wait deterministically for startup banner emitted after initial sync completes
     const startDeadline = Date.now() + 3000;
-    while (!stderr.includes("watching Codex sessions") && !exitedEarly && Date.now() < startDeadline) {
+    while (!stderr.includes("watching codex sessions") && !exitedEarly && Date.now() < startDeadline) {
       await new Promise((r) => setTimeout(r, 20));
     }
     assert.equal(exitedEarly, false, "CLI should stay resident in watch mode");
-    assert.match(stderr, /watching Codex sessions/);
+    assert.match(stderr, /watching codex sessions/);
     assert.equal(stdout, "");
 
     const turn2 = [
@@ -107,25 +108,41 @@ describe("CLI E2E", () => {
     });
 
     assert.equal(exitCode, 0);
-    assert.match(stdout, /\[Turn #2 \| 1 call \| 2\.3s\] "リアルタイム追記テスト"/);
+    assert.match(stdout, /\[Turn #2 \| codex \| 1 call \| 2\.3s\] "リアルタイム追記テスト"/);
     assert.match(stdout, /Session : 2 turns/);
   });
 
-  it("outputs JSONL accurately for --file --history --once --json", () => {
-    const res = spawnSync(
+  it("outputs JSONL accurately for Codex and Claude fixtures via auto-detection", () => {
+    const codexRes = spawnSync(
       process.execPath,
-      [CLI_PATH, "--file", FIXTURE_PATH, "--history", "--once", "--json"],
+      [CLI_PATH, "--file", CODEX_FIXTURE_PATH, "--history", "--once", "--json"],
       { encoding: "utf8" },
     );
-    assert.equal(res.status, 0);
-    const lines = res.stdout.trim().split("\n").filter(Boolean);
-    assert.equal(lines.length, 2);
-    const t1 = JSON.parse(lines[0]);
-    const t2 = JSON.parse(lines[1]);
-    assert.equal(t1.api_calls, 5);
-    assert.equal(t1.tokens.input_new, 4648);
-    assert.equal(t2.api_calls, 6);
-    assert.equal(t2.session_totals.turns, 2);
+    assert.equal(codexRes.status, 0);
+    const codexLines = codexRes.stdout.trim().split("\n").filter(Boolean);
+    assert.equal(codexLines.length, 2);
+    assert.equal(JSON.parse(codexLines[0]).provider, "codex");
+    assert.equal(JSON.parse(codexLines[0]).tokens.input_new, 4648);
+
+    const claudeRes = spawnSync(
+      process.execPath,
+      [CLI_PATH, "--file", CLAUDE_FIXTURE_PATH, "--history", "--once", "--json"],
+      { encoding: "utf8" },
+    );
+    assert.equal(claudeRes.status, 0);
+    const claudeLines = claudeRes.stdout.trim().split("\n").filter(Boolean);
+    assert.equal(claudeLines.length, 2);
+    assert.equal(JSON.parse(claudeLines[0]).provider, "claude");
+    assert.equal(JSON.parse(claudeLines[0]).api_calls, 3);
+    assert.equal(JSON.parse(claudeLines[0]).tokens.cache_creation, 22128);
+  });
+
+  it("exits with code 1 when --provider is invalid", () => {
+    const res = spawnSync(process.execPath, [CLI_PATH, "--provider", "unknown", "--once"], {
+      encoding: "utf8",
+    });
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /Error: --provider/);
   });
 
   it("exits with code 1 when --file does not exist or is a directory", () => {
