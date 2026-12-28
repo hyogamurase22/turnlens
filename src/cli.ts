@@ -8,7 +8,7 @@ import { CodexWatcher } from "./providers/codex/watcher.js";
 import type { SessionWatcher, WatchOptions } from "./providers/types.js";
 import type { TurnRecord } from "./types.js";
 
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 const MAX_INTERVAL_MS = 2_147_483_647;
 const VALID_PROVIDERS = new Set(["all", "codex", "claude"]);
 
