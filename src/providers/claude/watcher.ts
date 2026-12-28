@@ -15,6 +15,7 @@ export class ClaudeWatcher implements SessionWatcher {
         const meta = readClaudeSessionMeta(filePath);
         if (!meta) return "retry";
         if (!meta.isMainThread) return "ignore";
+        if (!opts.all && !meta.cwd) return "retry";
         if (!opts.all && !isCwdMatch(meta.cwd, opts.cwd)) return "ignore";
         return "track";
       },

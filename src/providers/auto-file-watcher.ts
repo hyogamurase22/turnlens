@@ -7,7 +7,41 @@ import type { SessionWatcher, WatchOptions } from "./types.js";
 
 export type DetectedProvider = "codex" | "claude" | "unknown";
 
-const DETECT_MAX_BYTES = 256 * 1024;
+const DETECT_CHUNK_BYTES = 64 * 1024;
+
+function classifyLineProvider(line: string): DetectedProvider {
+  const trimmed = line.trim();
+  if (!trimmed) return "unknown";
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return "unknown";
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return "unknown";
+  const obj = parsed as Record<string, unknown>;
+  const t = obj.type;
+
+  if (
+    t === "session_meta" ||
+    t === "turn_context" ||
+    t === "token_usage_record" ||
+    t === "event_msg" ||
+    t === "response_item"
+  ) {
+    return "codex";
+  }
+  if (
+    t === "user" ||
+    t === "assistant" ||
+    (t === "system" && typeof obj.subtype === "string") ||
+    t === "file-history-snapshot" ||
+    t === "permission-mode"
+  ) {
+    return "claude";
+  }
+  return "unknown";
+}
 
 export function detectFileProvider(filePath: string): DetectedProvider {
   let fd: number | null = null;
@@ -16,43 +50,41 @@ export function detectFileProvider(filePath: string): DetectedProvider {
     if (stat.size === 0) return "unknown";
 
     fd = fs.openSync(filePath, "r");
-    const toRead = Math.min(DETECT_MAX_BYTES, stat.size);
-    const buf = Buffer.allocUnsafe(toRead);
-    const bytesRead = fs.readSync(fd, buf, 0, toRead, 0);
-    if (bytesRead <= 0) return "unknown";
+    const chunkBuf = Buffer.allocUnsafe(DETECT_CHUNK_BYTES);
+    let offset = 0;
+    let remainder: Buffer[] = [];
 
-    const lines = buf.subarray(0, bytesRead).toString("utf8").split("\n");
-    for (const raw of lines) {
-      const trimmed = raw.trim();
-      if (!trimmed) continue;
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(trimmed);
-      } catch {
-        continue;
-      }
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
-      const obj = parsed as Record<string, unknown>;
-      const t = obj.type;
+    while (offset < stat.size) {
+      const toRead = Math.min(DETECT_CHUNK_BYTES, stat.size - offset);
+      const bytesRead = fs.readSync(fd, chunkBuf, 0, toRead, offset);
+      if (bytesRead <= 0) break;
+      offset += bytesRead;
 
-      if (
-        t === "session_meta" ||
-        t === "turn_context" ||
-        t === "token_usage_record" ||
-        t === "event_msg" ||
-        t === "response_item"
-      ) {
-        return "codex";
+      const slice = Buffer.from(chunkBuf.subarray(0, bytesRead));
+      let lineStart = 0;
+
+      while (lineStart < slice.length) {
+        const nlIdx = slice.indexOf(0x0a, lineStart);
+        if (nlIdx === -1) break;
+        const segment = slice.subarray(lineStart, nlIdx);
+        lineStart = nlIdx + 1;
+
+        const lineBuf = remainder.length > 0 ? Buffer.concat([...remainder, segment]) : segment;
+        remainder = [];
+
+        const detected = classifyLineProvider(lineBuf.toString("utf8"));
+        if (detected !== "unknown") {
+          return detected;
+        }
       }
-      if (
-        t === "user" ||
-        t === "assistant" ||
-        (t === "system" && typeof obj.subtype === "string") ||
-        t === "file-history-snapshot" ||
-        t === "permission-mode"
-      ) {
-        return "claude";
+
+      if (lineStart < slice.length) {
+        remainder.push(slice.subarray(lineStart));
       }
+    }
+
+    if (remainder.length > 0) {
+      return classifyLineProvider(Buffer.concat(remainder).toString("utf8"));
     }
     return "unknown";
   } catch {

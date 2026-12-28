@@ -268,6 +268,36 @@ describe("CLI E2E", () => {
     assert.match(stdout, /\[Turn #1 \| claude \|/);
   });
 
+  it("auto-detects provider even when the first JSONL line exceeds 256KB", () => {
+    const hugeMetaFile = path.join(tmpDir, "huge-meta-codex.jsonl");
+    const events = [
+      {
+        type: "session_meta",
+        payload: {
+          session_id: "s-huge",
+          cwd: "/w",
+          thread_source: "user",
+          base_instructions: { text: "x".repeat(280_000) },
+        },
+      },
+      { type: "event_msg", payload: { type: "task_started", turn_id: "t1" } },
+      { type: "token_usage_record", payload: { turn_id: "t1", model: "gpt-5.4", usage: { input_tokens: 50, cached_input_tokens: 0, output_tokens: 10 } } },
+      { type: "event_msg", payload: { type: "task_complete", turn_id: "t1", duration_ms: 1000 } },
+    ];
+    fs.writeFileSync(hugeMetaFile, events.map((e) => JSON.stringify(e)).join("\n") + "\n");
+
+    const res = spawnSync(
+      process.execPath,
+      [CLI_PATH, "--file", hugeMetaFile, "--history", "--once", "--json"],
+      { encoding: "utf8" },
+    );
+    assert.equal(res.status, 0);
+    const rec = JSON.parse(res.stdout.trim());
+    assert.equal(rec.provider, "codex");
+    assert.equal(rec.session_id, "s-huge");
+    assert.equal(rec.tokens.input_new, 50);
+  });
+
   it("exits with code 1 when --file does not exist or is a directory", () => {
     const missing = spawnSync(
       process.execPath,

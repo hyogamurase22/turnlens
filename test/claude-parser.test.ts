@@ -471,4 +471,65 @@ describe("ClaudeSessionParser", () => {
     assert.equal(Object.prototype.hasOwnProperty.call(records[0].tools, "__proto__"), true);
     assert.equal(Object.getOwnPropertyDescriptor(records[0].tools, "__proto__")?.value, 1);
   });
+
+  it("ignores whitespace-only or missing-text text blocks without splitting turns", () => {
+    const parser = new ClaudeSessionParser();
+    const events = [
+      {
+        type: "user",
+        uuid: "u-1",
+        timestamp: "2026-12-28T00:00:00.000Z",
+        sessionId: "s-blank",
+        message: { role: "user", content: "本物の発話" },
+      },
+      {
+        type: "assistant",
+        timestamp: "2026-12-28T00:00:01.000Z",
+        message: {
+          id: "msg-1",
+          model: "claude-sonnet-5-5",
+          content: [],
+          usage: { input_tokens: 10, output_tokens: 10 },
+        },
+      },
+      {
+        type: "user",
+        uuid: "u-ws",
+        timestamp: "2026-12-28T00:00:02.000Z",
+        sessionId: "s-blank",
+        message: { role: "user", content: [{ type: "text", text: "   \n\t  " }] },
+      },
+      {
+        type: "user",
+        uuid: "u-missing-text",
+        timestamp: "2026-12-28T00:00:03.000Z",
+        sessionId: "s-blank",
+        message: { role: "user", content: [{ type: "text" }] },
+      },
+      {
+        type: "assistant",
+        timestamp: "2026-12-28T00:00:04.000Z",
+        message: {
+          id: "msg-2",
+          model: "claude-sonnet-5-5",
+          content: [],
+          usage: { input_tokens: 20, output_tokens: 30 },
+        },
+      },
+      {
+        type: "system",
+        subtype: "turn_duration",
+        uuid: "td-1",
+        timestamp: "2026-12-28T00:00:05.000Z",
+        durationMs: 5000,
+      },
+    ];
+
+    const records = feedLines(parser, events);
+    assert.equal(records.length, 1);
+    assert.equal(records[0].prompt_preview, "本物の発話");
+    assert.equal(records[0].api_calls, 2);
+    assert.equal(records[0].tokens.input_new, 30);
+    assert.equal(records[0].tokens.output, 40);
+  });
 });

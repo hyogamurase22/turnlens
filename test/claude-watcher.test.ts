@@ -111,4 +111,53 @@ describe("ClaudeWatcher", () => {
     assert.equal(emitted[0].session_id, "s-deep");
     assert.equal(emitted[0].prompt_preview, "36行目以降");
   });
+
+  it("retries snapshot-only files until cwd arrives and tracks cwd-less files under --all", async () => {
+    const newFile = path.join(projectsDir, "-proj-a", "s-late-cwd.jsonl");
+    fs.writeFileSync(newFile, JSON.stringify({ type: "file-history-snapshot", index: 0 }) + "\n");
+
+    const emitted: TurnRecord[] = [];
+    const watcher = new ClaudeWatcher({
+      cwd: "/proj/a",
+      all: false,
+      history: false,
+      intervalMs: 60_000,
+      sessionsDir: projectsDir,
+    });
+    await watcher.start((rec) => emitted.push(rec));
+    assert.equal(emitted.length, 0);
+
+    // Append real turns containing cwd=/proj/a
+    fs.appendFileSync(newFile, makeClaudeTurnLines("s-late-cwd", "/proj/a", 1, "遅延cwdテスト"));
+    await watcher.pollOnce();
+    watcher.stop();
+
+    assert.equal(emitted.length, 1);
+    assert.equal(emitted[0].session_id, "s-late-cwd");
+    assert.equal(emitted[0].prompt_preview, "遅延cwdテスト");
+
+    // Under --all, a file without cwd at all is still tracked
+    const noCwdFile = path.join(projectsDir, "-proj-a", "s-nocwd.jsonl");
+    const noCwdEvents = [
+      { type: "user", uuid: "u-1", sessionId: "s-nocwd", message: { role: "user", content: "cwdなし" } },
+      { type: "assistant", message: { id: "m-1", model: "claude-sonnet-5-5", content: [], usage: { input_tokens: 5, output_tokens: 5 } } },
+      { type: "system", subtype: "turn_duration", uuid: "td-1", durationMs: 500 },
+    ]
+      .map((e) => JSON.stringify(e))
+      .join("\n") + "\n";
+    fs.writeFileSync(noCwdFile, noCwdEvents);
+
+    const emittedAll: TurnRecord[] = [];
+    const watcherAll = new ClaudeWatcher({
+      cwd: "/proj/other",
+      all: true,
+      history: true,
+      intervalMs: 60_000,
+      sessionsDir: projectsDir,
+    });
+    await watcherAll.start((rec) => emittedAll.push(rec));
+    watcherAll.stop();
+
+    assert.ok(emittedAll.some((r) => r.session_id === "s-nocwd" && r.prompt_preview === "cwdなし"));
+  });
 });

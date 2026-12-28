@@ -100,8 +100,10 @@ function classifyUserContent(content: unknown): ClassifiedUserMessage {
     const bt = rec.type;
     if (bt === "tool_result") {
       hasToolResult = true;
-    } else if (bt === "text" && typeof rec.text === "string" && rec.text.trim()) {
-      textParts.push(rec.text);
+    } else if (bt === "text") {
+      if (typeof rec.text === "string" && rec.text.trim()) {
+        textParts.push(rec.text);
+      }
     } else if (bt === "image") {
       hasImage = true;
     } else if (typeof bt === "string") {
