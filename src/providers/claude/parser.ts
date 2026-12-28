@@ -23,6 +23,11 @@ interface ActiveClaudeTurn {
   tools: Map<string, number>;
 }
 
+interface ClassifiedUserMessage {
+  isNewTurn: boolean;
+  preview: string;
+}
+
 const PROMPT_PREVIEW_LIMIT = 30;
 
 function emptyTokens(): TokenUsage {
@@ -35,8 +40,24 @@ function emptyTokens(): TokenUsage {
   };
 }
 
-function asNumber(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+function emptyMessageUsage(): ClaudeMessageUsage {
+  return {
+    input_new: 0,
+    cache_creation: 0,
+    cache_read: 0,
+    output: 0,
+    reasoning: 0,
+    serverWebSearch: 0,
+    serverWebFetch: 0,
+  };
+}
+
+function asNonNegativeInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+function asNonNegativeDurationMs(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
 }
 
 function parseTimestampMs(value: unknown): number | null {
@@ -55,26 +76,53 @@ function normalizePromptPreview(text: string): string {
   return `${chars.slice(0, PROMPT_PREVIEW_LIMIT).join("")}...`;
 }
 
-function extractUserPrompt(content: unknown): string | null {
+/**
+ * Separates turn-boundary detection from preview extraction so image/document-only
+ * user messages start a new turn while tool_result-only messages continue the current turn.
+ */
+function classifyUserContent(content: unknown): ClassifiedUserMessage {
   if (typeof content === "string") {
     const trimmed = content.trim();
-    return trimmed ? normalizePromptPreview(trimmed) : null;
+    return trimmed ? { isNewTurn: true, preview: normalizePromptPreview(trimmed) } : { isNewTurn: false, preview: "" };
   }
-  if (!Array.isArray(content)) {
-    return null;
+  if (!Array.isArray(content) || content.length === 0) {
+    return { isNewTurn: false, preview: "" };
   }
+
   const textParts: string[] = [];
+  let hasToolResult = false;
+  let hasImage = false;
+  let hasOtherNonToolResult = false;
+
   for (const block of content) {
     if (!block || typeof block !== "object" || Array.isArray(block)) continue;
     const rec = block as Record<string, unknown>;
-    if (rec.type === "text" && typeof rec.text === "string" && rec.text.trim()) {
+    const bt = rec.type;
+    if (bt === "tool_result") {
+      hasToolResult = true;
+    } else if (bt === "text" && typeof rec.text === "string" && rec.text.trim()) {
       textParts.push(rec.text);
+    } else if (bt === "image") {
+      hasImage = true;
+    } else if (typeof bt === "string") {
+      hasOtherNonToolResult = true;
     }
   }
-  if (textParts.length === 0) {
-    return null;
+
+  // Tool result messages (even if accompanied by system/reminder text) belong to the ongoing turn
+  if (hasToolResult) {
+    return { isNewTurn: false, preview: "" };
   }
-  return normalizePromptPreview(textParts.join(" "));
+  if (textParts.length > 0) {
+    return { isNewTurn: true, preview: normalizePromptPreview(textParts.join(" ")) };
+  }
+  if (hasImage) {
+    return { isNewTurn: true, preview: "[image]" };
+  }
+  if (hasOtherNonToolResult) {
+    return { isNewTurn: true, preview: "[attachment]" };
+  }
+  return { isNewTurn: false, preview: "" };
 }
 
 function normalizeClaudeToolName(rawName: string): string {
@@ -119,6 +167,7 @@ export class ClaudeSessionParser implements SessionParser {
   private sessionId: string | null = null;
   private activeTurn: ActiveClaudeTurn | null = null;
   private completedTurnIds = new Set<string>();
+  private seenTurnDurationIds = new Set<string>();
   private completedTurns = 0;
   private sessionTokens: TokenUsage = emptyTokens();
   private anonTurnSeq = 0;
@@ -155,9 +204,8 @@ export class ClaudeSessionParser implements SessionParser {
       if (obj.isMeta === true) return [];
       const message = obj.message;
       if (!message || typeof message !== "object" || Array.isArray(message)) return [];
-      const prompt = extractUserPrompt((message as Record<string, unknown>).content);
-      if (prompt === null) {
-        // tool_result-only user messages belong to the ongoing turn
+      const classified = classifyUserContent((message as Record<string, unknown>).content);
+      if (!classified.isNewTurn) {
         return [];
       }
 
@@ -180,7 +228,7 @@ export class ClaudeSessionParser implements SessionParser {
 
       this.activeTurn = {
         turnId,
-        promptPreview: prompt,
+        promptPreview: classified.preview,
         model: null,
         startedAtMs: tsMs,
         lastEventMs: tsMs,
@@ -230,25 +278,42 @@ export class ClaudeSessionParser implements SessionParser {
                 ? obj.uuid
                 : `anon-msg-${turn.messageUsages.size + 1}`;
 
+        const merged = { ...(turn.messageUsages.get(msgId) ?? emptyMessageUsage()) };
+
+        // Update only explicitly present valid non-negative integers so partial updates never wipe prior fields
+        const inputNew = asNonNegativeInt(u.input_tokens);
+        if (inputNew !== undefined) merged.input_new = inputNew;
+
+        const cacheCreation = asNonNegativeInt(u.cache_creation_input_tokens);
+        if (cacheCreation !== undefined) merged.cache_creation = cacheCreation;
+
+        const cacheRead = asNonNegativeInt(u.cache_read_input_tokens);
+        if (cacheRead !== undefined) merged.cache_read = cacheRead;
+
+        const outputTokens = asNonNegativeInt(u.output_tokens);
+        if (outputTokens !== undefined) merged.output = outputTokens;
+
         const outDetails =
           u.output_tokens_details && typeof u.output_tokens_details === "object" && !Array.isArray(u.output_tokens_details)
             ? (u.output_tokens_details as Record<string, unknown>)
             : null;
+        if (outDetails) {
+          const thinking = asNonNegativeInt(outDetails.thinking_tokens);
+          if (thinking !== undefined) merged.reasoning = thinking;
+        }
+
         const serverTools =
           u.server_tool_use && typeof u.server_tool_use === "object" && !Array.isArray(u.server_tool_use)
             ? (u.server_tool_use as Record<string, unknown>)
             : null;
+        if (serverTools) {
+          const ws = asNonNegativeInt(serverTools.web_search_requests);
+          if (ws !== undefined) merged.serverWebSearch = ws;
+          const wf = asNonNegativeInt(serverTools.web_fetch_requests);
+          if (wf !== undefined) merged.serverWebFetch = wf;
+        }
 
-        // Anthropic usage reports input_tokens exclusive of cache tokens
-        turn.messageUsages.set(msgId, {
-          input_new: asNumber(u.input_tokens),
-          cache_creation: asNumber(u.cache_creation_input_tokens),
-          cache_read: asNumber(u.cache_read_input_tokens),
-          output: asNumber(u.output_tokens),
-          reasoning: outDetails ? asNumber(outDetails.thinking_tokens) : 0,
-          serverWebSearch: serverTools ? asNumber(serverTools.web_search_requests) : 0,
-          serverWebFetch: serverTools ? asNumber(serverTools.web_fetch_requests) : 0,
-        });
+        turn.messageUsages.set(msgId, merged);
       }
 
       const content = msg.content;
@@ -273,8 +338,25 @@ export class ClaudeSessionParser implements SessionParser {
     }
 
     if (type === "system" && obj.subtype === "turn_duration") {
+      const eventUuid = typeof obj.uuid === "string" ? obj.uuid : null;
+      if (eventUuid) {
+        if (this.seenTurnDurationIds.has(eventUuid)) return [];
+        this.seenTurnDurationIds.add(eventUuid);
+      }
+
       if (!this.activeTurn) return [];
-      const durationMs = asNumber(obj.durationMs);
+
+      // Ignore stale/delayed turn_duration events from an earlier turn
+      if (tsMs !== null && this.activeTurn.startedAtMs !== null && tsMs < this.activeTurn.startedAtMs) {
+        return [];
+      }
+
+      // Do not emit empty 0-call turns (e.g., synthetic-only responses or delayed duplicate before any assistant call)
+      if (this.activeTurn.messageUsages.size === 0) {
+        return [];
+      }
+
+      const durationMs = asNonNegativeDurationMs(obj.durationMs);
       const record = this.finalizeTurn(durationMs);
       return record ? [record] : [];
     }

@@ -9,6 +9,8 @@ export interface ClaudeSessionMetaInfo {
   isMainThread: boolean;
 }
 
+const META_SCAN_CHUNK_BYTES = 64 * 1024;
+
 export function getClaudeProjectsDir(override?: string): string {
   if (override) {
     return path.resolve(override);
@@ -39,34 +41,34 @@ export function readClaudeSessionMeta(filePath: string): ClaudeSessionMetaInfo |
 
   let fd: number | null = null;
   try {
-    fd = fs.openSync(filePath, "r");
-    // Scan up to 256KB / 30 lines because early lines may be snapshots without cwd
-    const maxBytes = 256 * 1024;
-    const buf = Buffer.allocUnsafe(maxBytes);
-    const bytesRead = fs.readSync(fd, buf, 0, maxBytes, 0);
-    if (bytesRead <= 0) return null;
+    const stat = fs.statSync(filePath);
+    if (stat.size === 0) return null;
 
-    const text = buf.subarray(0, bytesRead).toString("utf8");
-    const lines = text.split("\n");
+    fd = fs.openSync(filePath, "r");
+    const chunkBuf = Buffer.allocUnsafe(META_SCAN_CHUNK_BYTES);
+    let offset = 0;
+    let remainder: Buffer[] = [];
     let sessionId: string | null = null;
     let cwd: string | null = null;
     let isSidechain = false;
+    let sawValidJson = false;
 
-    const limit = Math.min(lines.length, 30);
-    for (let i = 0; i < limit; i++) {
-      const trimmed = lines[i].trim();
-      if (!trimmed) continue;
+    const inspectLine = (line: string): boolean => {
+      const trimmed = line.trim();
+      if (!trimmed) return false;
       let parsed: unknown;
       try {
         parsed = JSON.parse(trimmed);
       } catch {
-        continue;
+        return false;
       }
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+      sawValidJson = true;
       const obj = parsed as Record<string, unknown>;
 
       if (obj.isSidechain === true) {
         isSidechain = true;
+        return true;
       }
       if (!sessionId) {
         if (typeof obj.sessionId === "string") sessionId = obj.sessionId;
@@ -75,13 +77,51 @@ export function readClaudeSessionMeta(filePath: string): ClaudeSessionMetaInfo |
       if (!cwd && typeof obj.cwd === "string") {
         cwd = obj.cwd;
       }
-      if (sessionId && cwd) {
-        break;
+      return Boolean(sessionId && cwd);
+    };
+
+    while (offset < stat.size) {
+      const toRead = Math.min(META_SCAN_CHUNK_BYTES, stat.size - offset);
+      const bytesRead = fs.readSync(fd, chunkBuf, 0, toRead, offset);
+      if (bytesRead <= 0) break;
+      offset += bytesRead;
+
+      const slice = Buffer.from(chunkBuf.subarray(0, bytesRead));
+      let lineStart = 0;
+      let done = false;
+
+      while (lineStart < slice.length) {
+        const nlIdx = slice.indexOf(0x0a, lineStart);
+        if (nlIdx === -1) break;
+        const segment = slice.subarray(lineStart, nlIdx);
+        lineStart = nlIdx + 1;
+
+        const lineBuf = remainder.length > 0 ? Buffer.concat([...remainder, segment]) : segment;
+        remainder = [];
+        if (inspectLine(lineBuf.toString("utf8"))) {
+          done = true;
+          break;
+        }
+      }
+
+      if (done) break;
+      if (lineStart < slice.length) {
+        remainder.push(slice.subarray(lineStart));
       }
     }
 
+    if (remainder.length > 0 && !(sessionId && cwd) && !isSidechain) {
+      inspectLine(Buffer.concat(remainder).toString("utf8"));
+    }
+
     if (!cwd && !isSidechain) {
-      return null;
+      return sawValidJson
+        ? {
+            sessionId: sessionId ?? path.basename(filePath, ".jsonl"),
+            cwd: null,
+            isMainThread: true,
+          }
+        : null;
     }
 
     return {

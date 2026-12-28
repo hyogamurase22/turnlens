@@ -51,9 +51,11 @@ turnlens --history
 # 1ターン = 1行の JSONL で出力
 turnlens --json
 
-# 特定のセッションログを単発ダンプ
+# 特定のセッションログを単発ダンプ（プロバイダは自動判別）
 turnlens --file ~/.codex/sessions/YYYY/MM/DD/rollout-....jsonl --history --once
 ```
+
+> 注記: Claude Code では `turn_duration` が記録されなかった未完了の最終ターンは、次のユーザー発話が到着するまで出力されません（`--history --once` 実行時も同様）。
 
 ### 出力例
 

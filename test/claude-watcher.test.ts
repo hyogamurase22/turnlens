@@ -88,4 +88,27 @@ describe("ClaudeWatcher", () => {
     assert.equal(emitted[0].turn, 2);
     assert.equal(emitted[0].prompt_preview, "新しいターン");
   });
+
+  it("discovers cwd even when it appears after line 30", async () => {
+    const deepFile = path.join(projectsDir, "-proj-a", "s-deep.jsonl");
+    const snapshots = Array.from({ length: 35 }, (_, i) =>
+      JSON.stringify({ type: "file-history-snapshot", index: i }),
+    ).join("\n");
+    fs.writeFileSync(deepFile, `${snapshots}\n${makeClaudeTurnLines("s-deep", "/proj/a", 1, "36行目以降")}`);
+
+    const emitted: TurnRecord[] = [];
+    const watcher = new ClaudeWatcher({
+      cwd: "/proj/a",
+      all: false,
+      history: true,
+      intervalMs: 60_000,
+      sessionsDir: projectsDir,
+    });
+    await watcher.start((rec) => emitted.push(rec));
+    watcher.stop();
+
+    assert.equal(emitted.length, 1);
+    assert.equal(emitted[0].session_id, "s-deep");
+    assert.equal(emitted[0].prompt_preview, "36行目以降");
+  });
 });

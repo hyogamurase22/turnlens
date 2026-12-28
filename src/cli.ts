@@ -2,8 +2,8 @@
 import { parseArgs } from "node:util";
 import { formatTurnJson } from "./formatters/json.js";
 import { formatTurnText } from "./formatters/text.js";
+import { AutoFileWatcher } from "./providers/auto-file-watcher.js";
 import { ClaudeWatcher } from "./providers/claude/watcher.js";
-import { readSessionMeta as readCodexSessionMeta } from "./providers/codex/paths.js";
 import { CodexWatcher } from "./providers/codex/watcher.js";
 import type { SessionWatcher, WatchOptions } from "./providers/types.js";
 import type { TurnRecord } from "./types.js";
@@ -31,8 +31,7 @@ Options:
 
 function createWatchers(provider: string, options: WatchOptions): SessionWatcher[] {
   if (options.file && provider === "all") {
-    const isCodex = readCodexSessionMeta(options.file) !== null;
-    return [isCodex ? new CodexWatcher(options) : new ClaudeWatcher(options)];
+    return [new AutoFileWatcher(options)];
   }
   if (provider === "codex") {
     return [new CodexWatcher(options)];
@@ -118,7 +117,13 @@ async function main(): Promise<void> {
   }
 
   if (!values.json && !values.once) {
-    const providerLabel = values.provider === "all" ? "Codex & Claude Code" : values.provider;
+    let providerLabel: string;
+    if (watchers.length === 1 && watchers[0] instanceof AutoFileWatcher) {
+      const detected = watchers[0].detectedProvider;
+      providerLabel = detected === "unknown" ? "auto-detect" : detected;
+    } else {
+      providerLabel = values.provider === "all" ? "Codex & Claude Code" : values.provider;
+    }
     const scope = values.file
       ? `file: ${values.file}`
       : values.all
