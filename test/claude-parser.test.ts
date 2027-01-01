@@ -32,6 +32,8 @@ describe("ClaudeSessionParser", () => {
         isSidechain: false,
         sessionId: "claude-s1",
         timestamp: "2026-12-28T00:00:02.000Z",
+        effort: "low",
+        perTurnEffort: "high",
         message: {
           id: "msg-1",
           model: "claude-sonnet-5-5",
@@ -116,6 +118,8 @@ describe("ClaudeSessionParser", () => {
     assert.equal(rec.provider, "claude");
     assert.equal(rec.session_id, "claude-s1");
     assert.equal(rec.turn, 1);
+    assert.equal(rec.model, "claude-sonnet-5-5");
+    assert.equal(rec.effort, "high");
     assert.equal(rec.api_calls, 2);
     assert.equal(rec.duration_sec, 8.5);
     assert.equal(rec.prompt_preview, "Claude Code の パーサーをテストして");

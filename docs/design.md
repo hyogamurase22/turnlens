@@ -84,6 +84,7 @@ export interface TurnRecord {
   status: "completed" | "aborted";
   prompt_preview: string;
   model: string | null;
+  effort: string | null;
   api_calls: number;
   duration_sec: number;
   tokens: TokenUsage;
@@ -99,7 +100,7 @@ export interface TurnRecord {
 | 項目 | 取得元イベント | 算出ルール |
 | --- | --- | --- |
 | セッション属性 | `session_meta` | `session_id`, `cwd`, `thread_source` を取得。MVPでは `thread_source === "user"`（未設定時は `source` が文字列）を対象とし、サブエージェント・レビュー用スレッドを除外 |
-| ターン開始・モデル | `event_msg(task_started)` / `turn_context` | `turn_id` でターン状態を初期化し、`model` を記録 |
+| ターン開始・モデル | `event_msg(task_started)` / `turn_context` | `turn_id` でターン状態を初期化し、`model` と `effort`（`reasoning_effort` 含む）を記録 |
 | ユーザー発言抜粋 | `event_msg(item_completed)` の `UserMessage` | テキストを1行化し先頭30文字程度にトリミング |
 | APIコール・トークン | `token_usage_record` | `turn_id` ごとにレコード数を `api_calls` として加算。`input_new = max(0, input_tokens - cached_input_tokens)`、`cache_read = cached_input_tokens`、`cache_creation = cache_write_input_tokens`、`output = output_tokens`、`reasoning = reasoning_output_tokens`。古いログで `token_usage_record` が無い場合のみ `event_msg(token_count)` にフォールバック |
 | ツール内訳 | `event_msg(item_completed)` | `CommandExecution` → `exec`、`FileChange` → `file_edit`、`McpToolCall` → `mcp:<server>/<tool>`、`CollabAgentToolCall` → `agent`、`WebSearch` / `Extension(kind: "web.search")` → `web_search`（その他 `Extension` は `kind` を集計） |

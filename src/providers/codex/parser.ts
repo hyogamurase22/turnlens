@@ -10,6 +10,7 @@ export interface SessionMetaState {
 interface ActiveTurn {
   turnId: string;
   model: string | null;
+  effort: string | null;
   promptPreview: string;
   // Track official and fallback usage separately so event arrival order never double-counts
   primaryApiCalls: number;
@@ -106,6 +107,26 @@ function addUsageTo(target: TokenUsage, usage: Record<string, unknown>): void {
   target.reasoning = (target.reasoning ?? 0) + reasoningTokens;
 }
 
+function extractCodexEffort(payload: Record<string, unknown>): string | null {
+  for (const key of ["effort", "reasoning_effort"] as const) {
+    const val = payload[key];
+    if (typeof val === "string" && val.trim()) {
+      return val.trim();
+    }
+  }
+  const collab = payload.collaboration_mode;
+  if (collab && typeof collab === "object" && !Array.isArray(collab)) {
+    const settings = (collab as Record<string, unknown>).settings;
+    if (settings && typeof settings === "object" && !Array.isArray(settings)) {
+      const re = (settings as Record<string, unknown>).reasoning_effort;
+      if (typeof re === "string" && re.trim()) {
+        return re.trim();
+      }
+    }
+  }
+  return null;
+}
+
 export class CodexSessionParser {
   private _meta: SessionMetaState = {
     sessionId: null,
@@ -116,6 +137,7 @@ export class CodexSessionParser {
   private completedTurnIds = new Set<string>();
   private currentTurnId: string | null = null;
   private lastModel: string | null = null;
+  private lastEffort: string | null = null;
   private completedTurns = 0;
   private sessionTokens: TokenUsage = emptyTokens();
   private lastFallbackTotalKey: string | null = null;
@@ -130,6 +152,7 @@ export class CodexSessionParser {
       turn = {
         turnId,
         model: this.lastModel,
+        effort: this.lastEffort,
         promptPreview: "",
         primaryApiCalls: 0,
         primaryTokens: emptyTokens(),
@@ -180,13 +203,20 @@ export class CodexSessionParser {
 
     if (type === "turn_context") {
       const turnId = typeof p.turn_id === "string" ? p.turn_id : this.currentTurnId;
+      const effort = extractCodexEffort(p);
       if (typeof p.model === "string") {
         this.lastModel = p.model;
+      }
+      if (effort !== null) {
+        this.lastEffort = effort;
       }
       if (turnId && !this.completedTurnIds.has(turnId)) {
         const turn = this.getOrCreateTurn(turnId);
         if (typeof p.model === "string") {
           turn.model = p.model;
+        }
+        if (effort !== null) {
+          turn.effort = effort;
         }
       }
       return [];
@@ -309,6 +339,7 @@ export class CodexSessionParser {
           status: subType === "turn_aborted" ? "aborted" : "completed",
           prompt_preview: turn.promptPreview,
           model: turn.model,
+          effort: turn.effort,
           api_calls: apiCalls,
           duration_sec: durationSec,
           tokens: { ...tokens },

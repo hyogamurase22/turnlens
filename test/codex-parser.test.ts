@@ -31,7 +31,7 @@ describe("CodexSessionParser", () => {
       },
       {
         type: "turn_context",
-        payload: { turn_id: "turn-1", model: "gpt-5.4", cwd: "/workspace/demo" },
+        payload: { turn_id: "turn-1", model: "gpt-5.4", effort: "high", cwd: "/workspace/demo" },
       },
       {
         type: "event_msg",
@@ -134,6 +134,7 @@ describe("CodexSessionParser", () => {
     assert.equal(rec.turn_id, "turn-1");
     assert.equal(rec.status, "completed");
     assert.equal(rec.model, "gpt-5.4");
+    assert.equal(rec.effort, "high");
     assert.equal(rec.api_calls, 2);
     assert.equal(rec.duration_sec, 14.3);
     assert.equal(rec.prompt_preview, "テストを書いて パーサーを実装してください");

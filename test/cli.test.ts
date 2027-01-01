@@ -108,7 +108,7 @@ describe("CLI E2E", () => {
     });
 
     assert.equal(exitCode, 0);
-    assert.match(stdout, /\[Turn #2 \| codex \| 1 call \| 2\.3s\] "リアルタイム追記テスト"/);
+    assert.match(stdout, /\[Turn #2 \| codex \| gpt-5\.4 \| 1 call \| 2\.3s\] "リアルタイム追記テスト"/);
     assert.match(stdout, /Session : 2 turns/);
   });
 

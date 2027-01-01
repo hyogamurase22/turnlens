@@ -60,7 +60,7 @@ turnlens --file ~/.codex/sessions/YYYY/MM/DD/rollout-....jsonl --history --once
 ### 出力例
 
 ```text
-[Turn #4 | claude | 5 calls | 14.2s] "ログのパーサーを修正してテストを..."
+[Turn #4 | claude | claude-sonnet-5-5 (medium) | 5 calls | 14.2s] "ログのパーサーを修正してテストを..."
 Tokens  : in 12,450 | cache_w 4,200 | cache_r 48,200 | out 1,180
 Tools   : exec x3 | web_search x2
 Session : 4 turns | in 41,200 | cache_r 160,500 | out 4,920

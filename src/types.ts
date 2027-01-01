@@ -19,6 +19,7 @@ export interface TurnRecord {
   status: "completed" | "aborted";
   prompt_preview: string;
   model: string | null;
+  effort: string | null;
   api_calls: number;
   duration_sec: number;
   tokens: TokenUsage;

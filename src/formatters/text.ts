@@ -15,11 +15,23 @@ function fmtTools(tools: Record<string, number>): string {
   return entries.map(([name, count]) => `${name} x${count}`).join(" | ");
 }
 
+function fmtModelEffort(model: string | null, effort: string | null): string | null {
+  if (model && effort) return `${model} (${effort})`;
+  if (model) return model;
+  if (effort) return `(${effort})`;
+  return null;
+}
+
 export function formatTurnText(record: TurnRecord): string {
-  const statusPart = record.status === "aborted" ? " | aborted" : "";
   const callLabel = record.api_calls === 1 ? "1 call" : `${record.api_calls} calls`;
+  const parts = [`Turn #${record.turn}`, record.provider];
+  const modelPart = fmtModelEffort(record.model, record.effort);
+  if (modelPart) parts.push(modelPart);
+  parts.push(callLabel, `${record.duration_sec.toFixed(1)}s`);
+  if (record.status === "aborted") parts.push("aborted");
+
   const promptPart = record.prompt_preview ? ` "${record.prompt_preview}"` : "";
-  const header = `[Turn #${record.turn} | ${record.provider} | ${callLabel} | ${record.duration_sec.toFixed(1)}s${statusPart}]${promptPart}`;
+  const header = `[${parts.join(" | ")}]${promptPart}`;
 
   const tokensLine = `Tokens  : in ${fmtInt(record.tokens.input_new)} | cache_w ${fmtInt(record.tokens.cache_creation)} | cache_r ${fmtInt(record.tokens.cache_read)} | out ${fmtInt(record.tokens.output)}`;
   const toolsLine = `Tools   : ${fmtTools(record.tools)}`;

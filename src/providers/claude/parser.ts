@@ -15,6 +15,7 @@ interface ActiveClaudeTurn {
   turnId: string;
   promptPreview: string;
   model: string | null;
+  effort: string | null;
   startedAtMs: number | null;
   lastEventMs: number | null;
   // Deduplicate streaming/multi-block assistant rows by message.id
@@ -232,6 +233,7 @@ export class ClaudeSessionParser implements SessionParser {
         turnId,
         promptPreview: classified.preview,
         model: null,
+        effort: null,
         startedAtMs: tsMs,
         lastEventMs: tsMs,
         messageUsages: new Map(),
@@ -252,6 +254,7 @@ export class ClaudeSessionParser implements SessionParser {
           turnId: `claude-turn-${++this.anonTurnSeq}`,
           promptPreview: "",
           model: null,
+          effort: null,
           startedAtMs: tsMs,
           lastEventMs: tsMs,
           messageUsages: new Map(),
@@ -266,6 +269,15 @@ export class ClaudeSessionParser implements SessionParser {
       }
       if (typeof msg.model === "string") {
         turn.model = msg.model;
+      }
+      const effortVal =
+        typeof obj.perTurnEffort === "string" && obj.perTurnEffort.trim()
+          ? obj.perTurnEffort.trim()
+          : typeof obj.effort === "string" && obj.effort.trim()
+            ? obj.effort.trim()
+            : null;
+      if (effortVal !== null) {
+        turn.effort = effortVal;
       }
 
       const usage = msg.usage;
@@ -422,6 +434,7 @@ export class ClaudeSessionParser implements SessionParser {
       status: "completed",
       prompt_preview: turn.promptPreview,
       model: turn.model,
+      effort: turn.effort,
       api_calls: turn.messageUsages.size,
       duration_sec: durationSec,
       tokens: { ...tokens },
